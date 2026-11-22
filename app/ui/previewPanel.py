@@ -732,6 +732,9 @@ class PreviewPanel(QWidget):
         :param parent: 父控件
         """
         super().__init__(parent)
+        # 点击预览区即可获得焦点：空格在预览区是「播放」，在主窗口里
+        # 按焦点分流需要能判断焦点是否落在预览面板内。
+        self.setFocusPolicy(Qt.ClickFocus)
         self._theme = themeName
         self._material: Material | None = None
         self._libraryRoot: Path | None = None
@@ -1054,6 +1057,16 @@ class PreviewPanel(QWidget):
         self._imagePage.setTheme(themeName)
         self._codePage.setTheme(themeName)
         self._mediaPage.setTheme(themeName)
+
+    def mousePressEvent(self, event) -> None:
+        """
+        点击预览面板时获取焦点（空格分流依赖它）。
+
+        :param event: 鼠标事件
+        """
+        self.setFocus(Qt.MouseFocusReason)
+        super().mousePressEvent(event)
+
 
     def setLibraryRoot(self, libraryRoot: Path) -> None:
         """

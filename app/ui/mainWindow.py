@@ -189,7 +189,10 @@ class MainWindow(QMainWindow):
 
         self._gridView = self._buildGridView()
         self._gridView.viewport().installEventFilter(self)
+        # 视图在 shortcutOverride 阶段会吃掉空格，这里提前拦截
+        self._gridView.installEventFilter(self)
         self._tableView = self._buildTableView()
+        self._tableView.installEventFilter(self)
 
         self._viewStack = QStackedWidget(self)
         self._viewStack.addWidget(self._gridView)
@@ -1119,13 +1122,29 @@ class MainWindow(QMainWindow):
             window.deleteLater()
         self._applyFilter()
 
+    def _isInside(self, widget, container) -> bool:
+        """
+        判断某个控件是否位于指定容器内（含深层子控件）。
+
+        :param widget: 控件
+        :param container: 容器
+        :return: 在容器内返回 True
+        """
+        current = widget
+        while current is not None:
+            if current is container:
+                return True
+            current = current.parentWidget()
+        return False
+
     def keyPressEvent(self, event) -> None:
         """
-        空格进入审阅模式。
+        空格按焦点分流：素材区 → 审阅，预览区 → 播放 / 暂停。
 
         不能只靠 QAction 的快捷键：`QListView` / `QTableView` 会在
-        `shortcutOverride` 阶段吃掉空格与 F2，导致「必须点菜单」。
-        这里在主窗口兜底处理，保证焦点在素材区时空格始终可用。
+        `shortcutOverride` 阶段吃掉空格，导致「必须点菜单」；而同一个
+        快捷键绑两个 QAction 又会触发 Qt 的 ambiguous shortcut（两个都
+        不响应）。所以空格统一在这里按焦点判断。
 
         :param event: 键盘事件
         """
@@ -1134,10 +1153,16 @@ class MainWindow(QMainWindow):
             if isinstance(focus, QLineEdit):
                 super().keyPressEvent(event)
                 return
-            if self._reviewWindow is None:
-                self._onReviewMode()
+            if self._reviewWindow is not None:
                 event.accept()
                 return
+            if focus is not None and self._isInside(focus, self._previewDock):
+                self._preview.togglePlayback()
+                event.accept()
+                return
+            self._onReviewMode()
+            event.accept()
+            return
         super().keyPressEvent(event)
 
     def resizeEvent(self, event) -> None:
@@ -2220,6 +2245,14 @@ class MainWindow(QMainWindow):
         if source is getattr(self, "_gridView", None) and source is not None:
             if source is not None and event.type() == QEvent.Resize:
                 QTimer.singleShot(0, self._updateGridMetrics)
+        if source in (getattr(self, "_gridView", None), getattr(self, "_tableView", None)):
+            if (
+                event.type() == QEvent.KeyPress
+                and event.key() == Qt.Key_Space
+                and self._reviewWindow is None
+            ):
+                self._onReviewMode()
+                return True
         return super().eventFilter(source, event)
 
     def _onMaterialsDropped(self, materialIds: list, targetPath: list) -> None:

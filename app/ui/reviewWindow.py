@@ -26,6 +26,8 @@ FLAG_REJECT = "reject"
 HISTOGRAM_WIDTH = 220
 HISTOGRAM_HEIGHT = 90
 MAGNIFIER_SIZE = 300
+MAGNIFIER_MIN_SIZE = 90
+MAGNIFIER_MAX_SIZE = 420
 MAGNIFIER_ZOOM = 2
 ANALYSIS_EDGE = 256
 
@@ -79,6 +81,16 @@ class ReviewWindow(QWidget):
         self._zoomAnimation.setDuration(140)
         self._zoomAnimation.setEasingCurve(QEasingCurve.OutCubic)
         self._zoomAnimation.valueChanged.connect(self._onZoomAnimated)
+        self._size = float(MAGNIFIER_SIZE)
+        self._displaySize = float(MAGNIFIER_SIZE)
+        self._sizeAnimation = QVariantAnimation(self)
+        self._sizeAnimation.setDuration(140)
+        self._sizeAnimation.setEasingCurve(QEasingCurve.OutCubic)
+        self._sizeAnimation.valueChanged.connect(self._onSizeAnimated)
+        # 放大镜框体位置（屏幕坐标左上角）；None 表示放在右下角默认位
+        self._loupeOrigin: QPoint | None = None
+        self._draggingLoupe = False
+        self._dragOffset = QPoint(0, 0)
 
         self._loadCurrent()
 
@@ -90,6 +102,35 @@ class ReviewWindow(QWidget):
         self.show()
         self.raise_()
         self.setFocus()
+
+    def _onSizeAnimated(self, value) -> None:
+        """
+        尺寸动画回调。
+
+        :param value: 插值中的边长
+        """
+        self._displaySize = float(value)
+        if self._showMagnifier:
+            self.update()
+
+    def _loupeRect(self) -> QRect:
+        """
+        返回放大镜框体在窗口中的矩形。
+
+        :return: 矩形
+        """
+        side = int(self._displaySize)
+        if self._loupeOrigin is None:
+            margin = 24
+            return QRect(
+                self.width() - side - margin,
+                self.height() - side - margin - 40,
+                side,
+                side,
+            )
+        x = max(0, min(self._loupeOrigin.x(), max(0, self.width() - side)))
+        y = max(0, min(self._loupeOrigin.y(), max(0, self.height() - side)))
+        return QRect(x, y, side, side)
 
     def _onZoomAnimated(self, value) -> None:
         """
@@ -241,38 +282,56 @@ class ReviewWindow(QWidget):
 
     def _drawMagnifier(self, painter: QPainter, imageRect: QRect, scaled: QImage) -> None:
         """
-        在光标附近绘制放大镜。
+        绘制放大镜：框体可拖动，内容取框体中心覆盖的图像区域。
+
+        框体位置由 `_loupeOrigin` 决定（默认右下角）；倍率只影响「框内
+        显示多大范围」，尺寸只影响框体本身大小，两者互不干扰。
 
         :param painter: 画笔
         :param imageRect: 图像屏幕区域
         :param scaled: 已缩放的图像
         """
-        if not imageRect.contains(self._magnifierPos):
+        target = self._loupeRect()
+        if target.width() < 8 or target.height() < 8:
             return
-        relativeX = (self._magnifierPos.x() - imageRect.x()) / max(1, imageRect.width())
-        relativeY = (self._magnifierPos.y() - imageRect.y()) / max(1, imageRect.height())
-        sourceX = int(relativeX * scaled.width())
-        sourceY = int(relativeY * scaled.height())
+        # 框体中心对应的图像相对位置（限制在图像内）
+        centerX = (target.center().x() - imageRect.x()) / max(1, imageRect.width())
+        centerY = (target.center().y() - imageRect.y()) / max(1, imageRect.height())
+        centerX = max(0.0, min(1.0, centerX))
+        centerY = max(0.0, min(1.0, centerY))
         zoom = max(1.0, self._displayZoom)
-        box = int(MAGNIFIER_SIZE * min(2.0, zoom / MAGNIFIER_ZOOM))
-        half = int(box // (2 * zoom))
-        side = max(8, int(box / zoom))
-        crop = QRect(max(0, sourceX - half), max(0, sourceY - half), side, side)
+        # 框内显示的范围 = 框体边长 / 倍率（倍率越高，看到的范围越小）
+        side = max(6, int(target.width() / zoom))
+        sourceX = int(centerX * scaled.width())
+        sourceY = int(centerY * scaled.height())
+        crop = QRect(
+            max(0, sourceX - side // 2),
+            max(0, sourceY - side // 2),
+            min(side, scaled.width()),
+            min(side, scaled.height()),
+        )
         if crop.width() <= 0 or crop.height() <= 0:
             return
         zoomed = scaled.copy(crop).scaled(
-            box, box, Qt.KeepAspectRatio, Qt.SmoothTransformation
+            target.width(), target.height(), Qt.KeepAspectRatioByExpanding,
+            Qt.SmoothTransformation,
         )
-        margin = 24
-        target = QRect(
-            self.width() - zoomed.width() - margin,
-            self.height() - zoomed.height() - margin - 40,
-            zoomed.width(),
-            zoomed.height(),
-        )
+        painter.save()
+        painter.setClipRect(target)
         painter.drawImage(target, zoomed)
-        painter.setPen(QColor("#ffffff"))
+        painter.restore()
+        border = QColor("#ffffff")
+        painter.setPen(border)
         painter.drawRect(target)
+        # 中心十字准星，便于看清正在放大哪一点
+        painter.drawLine(
+            target.center().x(), target.center().y() - 6,
+            target.center().x(), target.center().y() + 6,
+        )
+        painter.drawLine(
+            target.center().x() - 6, target.center().y(),
+            target.center().x() + 6, target.center().y(),
+        )
 
     def fitToParent(self) -> None:
         """铺满父窗口的内容区（主窗口尺寸变化时同步调用）。"""
@@ -305,7 +364,7 @@ class ReviewWindow(QWidget):
         painter.drawText(
             bar.adjusted(14, 0, -14, 0),
             Qt.AlignVCenter | Qt.AlignRight,
-            "←/→ 切换　P 选取　X 排除　U 清除　M 放大镜　Esc 退出",
+            "←/→ 切换　P 选取　X 排除　U 清除　M 放大镜　滚轮倍率　- / = 框体大小　Esc 退出",
         )
 
     def _drawHistogram(self, painter: QPainter, colors: dict) -> None:
@@ -377,6 +436,12 @@ class ReviewWindow(QWidget):
             self._showMagnifier = not self._showMagnifier
             self.update()
             return
+        if key in (Qt.Key_Minus, Qt.Key_Underscore):
+            self._changeMagnifierSize(-20)
+            return
+        if key in (Qt.Key_Equal, Qt.Key_Plus):
+            self._changeMagnifierSize(20)
+            return
         super().keyPressEvent(event)
 
     def _toggleFlag(self, flag: str) -> None:
@@ -403,9 +468,34 @@ class ReviewWindow(QWidget):
         :param event: 鼠标事件
         """
         self._magnifierPos = event.pos()
+        if self._draggingLoupe:
+            self._loupeOrigin = event.pos() - self._dragOffset
+        elif self._showMagnifier and self._loupeRect().contains(event.pos()):
+            self.setCursor(Qt.OpenHandCursor)
+        else:
+            self.unsetCursor()
         if self._showMagnifier:
             self.update()
         super().mouseMoveEvent(event)
+
+    def _changeMagnifierSize(self, delta: int) -> None:
+        """
+        调整放大镜框体尺寸（平滑动画）。
+
+        :param delta: 边长增量
+        """
+        target = max(
+            float(MAGNIFIER_MIN_SIZE),
+            min(float(MAGNIFIER_MAX_SIZE), self._size + delta),
+        )
+        if abs(target - self._size) < 1e-6:
+            return
+        self._size = target
+        self._showMagnifier = True
+        self._sizeAnimation.stop()
+        self._sizeAnimation.setStartValue(self._displaySize)
+        self._sizeAnimation.setEndValue(target)
+        self._sizeAnimation.start()
 
     def wheelEvent(self, event) -> None:
         """
@@ -430,12 +520,31 @@ class ReviewWindow(QWidget):
 
     def mousePressEvent(self, event) -> None:
         """
-        左键单击切换标记为选取，右键标记排除（与审阅习惯一致）。
+        在放大镜框内按下开始拖动；在框外左键下一张、右键上一张。
 
         :param event: 鼠标事件
         """
+        if self._showMagnifier and self._loupeRect().contains(event.pos()):
+            self._draggingLoupe = True
+            self._dragOffset = event.pos() - self._loupeRect().topLeft()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
         if event.button() == Qt.LeftButton:
             self._setIndex(1)
         elif event.button() == Qt.RightButton:
             self._setIndex(-1)
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        """
+        结束放大镜拖动。
+
+        :param event: 鼠标事件
+        """
+        if self._draggingLoupe:
+            self._draggingLoupe = False
+            self.unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
