@@ -13,7 +13,16 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PyQt5.QtCore import QEasingCurve, QPoint, QRect, QSize, Qt, QVariantAnimation, pyqtSignal
+from PyQt5.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QPointF,
+    QRect,
+    QSize,
+    Qt,
+    QVariantAnimation,
+    pyqtSignal,
+)
 from PyQt5.QtGui import QColor, QFont, QImage, QPainter
 from PyQt5.QtWidgets import QWidget
 
@@ -29,6 +38,9 @@ MAGNIFIER_SIZE = 300
 MAGNIFIER_MIN_SIZE = 90
 MAGNIFIER_MAX_SIZE = 420
 MAGNIFIER_ZOOM = 2
+FIT_MIN_SCALE = 1.0
+FIT_MAX_SCALE = 8.0
+FIT_WHEEL_STEP = 0.25
 ANALYSIS_EDGE = 256
 
 
@@ -88,6 +100,18 @@ class ReviewWindow(QWidget):
         self._sizeAnimation.setEasingCurve(QEasingCurve.OutCubic)
         self._sizeAnimation.valueChanged.connect(self._onSizeAnimated)
         # 放大镜框体位置（屏幕坐标左上角）；None 表示放在右下角默认位
+        # 审阅视图模式：`fit` = 整图缩放平移；`loupe` = 右下角放大镜跟随指针
+        self._viewMode = "fit"
+        self._fitScale = 1.0
+        self._displayFitScale = 1.0
+        self._fitOffset = QPointF(0.0, 0.0)
+        self._panning = False
+        self._panStart = QPoint(0, 0)
+        self._panOrigin = QPointF(0.0, 0.0)
+        self._fitAnimation = QVariantAnimation(self)
+        self._fitAnimation.setDuration(140)
+        self._fitAnimation.setEasingCurve(QEasingCurve.OutCubic)
+        self._fitAnimation.valueChanged.connect(self._onFitScaleAnimated)
         self._loupeOrigin: QPoint | None = None
         self._draggingLoupe = False
         self._dragOffset = QPoint(0, 0)
@@ -112,6 +136,16 @@ class ReviewWindow(QWidget):
         self._displaySize = float(value)
         if self._showMagnifier:
             self.update()
+
+    def _onFitScaleAnimated(self, value) -> None:
+        """
+        整图缩放动画回调。
+
+        :param value: 插值中的缩放比
+        """
+        self._displayFitScale = float(value)
+        self._clampFitOffset()
+        self.update()
 
     def _loupeRect(self) -> QRect:
         """
@@ -247,6 +281,8 @@ class ReviewWindow(QWidget):
                     "该素材没有可显示的图像（代码或文件已丢失）",
                     colors,
                 )
+            elif self._viewMode == "fit":
+                self._drawFitView(painter, material)
             else:
                 scaled = self._image.scaled(
                     self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
@@ -254,14 +290,69 @@ class ReviewWindow(QWidget):
                 x = (self.width() - scaled.width()) // 2
                 y = (self.height() - scaled.height()) // 2
                 painter.drawImage(x, y, scaled)
-                self._drawFlagBorder(painter, QRect(x, y, scaled.width(), scaled.height()), material)
-                if self._magnifierPos is not None and self._showMagnifier:
-                    self._drawMagnifier(painter, QRect(x, y, scaled.width(), scaled.height()), scaled)
+                self._drawFlagBorder(
+                    painter, QRect(x, y, scaled.width(), scaled.height()), material
+                )
+                if self._showMagnifier:
+                    self._drawMagnifier(
+                        painter, QRect(x, y, scaled.width(), scaled.height()), scaled
+                    )
             self._drawFooter(painter, material, colors)
             if self._histogram is not None:
                 self._drawHistogram(painter, colors)
         finally:
             painter.end()
+
+    def _clampFitOffset(self) -> None:
+        """
+        把平移偏移限制在图像范围内。
+
+        不限制的话，一次拖动就能把图甩出视野，只剩黑边，用户还得反方向
+        拖回来。规则：图像某方向未超出视口时该方向强制居中；超出时
+        最多露出「超出量的一半」，即边缘不会越过视口中心线。
+
+        """
+        if self._image is None:
+            return
+        base = self._image.scaled(
+            self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        scale = max(FIT_MIN_SCALE, self._displayFitScale)
+        maxX = max(0.0, (base.width() * scale - self.width()) / 2)
+        maxY = max(0.0, (base.height() * scale - (self.height() - 34)) / 2)
+        self._fitOffset = QPointF(
+            max(-maxX, min(maxX, self._fitOffset.x())),
+            max(-maxY, min(maxY, self._fitOffset.y())),
+        )
+
+    def _drawFitView(self, painter: QPainter, material) -> None:
+        """
+        绘制「整图缩放 + 拖动平移」视图。
+
+        基准尺寸是按窗口等比铺满；缩放与偏移在此基础上叠加，
+        并裁剪到窗口范围，避免放大后画到信息条上。
+
+        :param painter: 画笔
+        :param material: 素材
+        """
+        base = self._image.scaled(
+            self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        scale = max(FIT_MIN_SCALE, self._displayFitScale)
+        width = int(base.width() * scale)
+        height = int(base.height() * scale)
+        offset = self._fitOffset
+        x = int((self.width() - width) / 2 + offset.x())
+        y = int((self.height() - height) / 2 + offset.y())
+        painter.save()
+        painter.setClipRect(QRect(0, 0, self.width(), self.height() - 34))
+        painter.drawImage(
+            QRect(x, y, width, height),
+            self._image,
+            self._image.rect(),
+        )
+        painter.restore()
+        self._drawFlagBorder(painter, QRect(x, y, width, height), material)
 
     def _drawFlagBorder(self, painter: QPainter, rect: QRect, material) -> None:
         """
@@ -294,9 +385,10 @@ class ReviewWindow(QWidget):
         target = self._loupeRect()
         if target.width() < 8 or target.height() < 8:
             return
-        # 框体中心对应的图像相对位置（限制在图像内）
-        centerX = (target.center().x() - imageRect.x()) / max(1, imageRect.width())
-        centerY = (target.center().y() - imageRect.y()) / max(1, imageRect.height())
+        # 内容锚点 = 鼠标指针位置（指针指哪放大哪），而不是框体中心
+        anchor = self._magnifierPos or target.center()
+        centerX = (anchor.x() - imageRect.x()) / max(1, imageRect.width())
+        centerY = (anchor.y() - imageRect.y()) / max(1, imageRect.height())
         centerX = max(0.0, min(1.0, centerX))
         centerY = max(0.0, min(1.0, centerY))
         zoom = max(1.0, self._displayZoom)
@@ -364,7 +456,11 @@ class ReviewWindow(QWidget):
         painter.drawText(
             bar.adjusted(14, 0, -14, 0),
             Qt.AlignVCenter | Qt.AlignRight,
-            "←/→ 切换　P 选取　X 排除　U 清除　M 放大镜　滚轮倍率　- / = 框体大小　Esc 退出",
+            (
+                "F 切换模式（当前：整图缩放）　滚轮缩放　拖动平移　Esc/空格 退出"
+                if self._viewMode == "fit"
+                else "F 切换模式（当前：放大镜）　滚轮倍率　- / = 框体大小　拖动框体移位　Esc/空格 退出"
+            ),
         )
 
     def _drawHistogram(self, painter: QPainter, colors: dict) -> None:
@@ -413,9 +509,12 @@ class ReviewWindow(QWidget):
         :param event: 键盘事件
         """
         key = event.key()
-        if key == Qt.Key_Escape:
+        if key in (Qt.Key_Escape, Qt.Key_Space):
             self.closedByUser.emit()
             self.close()
+            return
+        if key == Qt.Key_F:
+            self._toggleViewMode()
             return
         if key in (Qt.Key_Right, Qt.Key_Down, Qt.Key_Space):
             self._setIndex(1)
@@ -468,15 +567,35 @@ class ReviewWindow(QWidget):
         :param event: 鼠标事件
         """
         self._magnifierPos = event.pos()
+        if self._panning:
+            delta = event.pos() - self._panStart
+            self._fitOffset = QPointF(
+                self._panOrigin.x() + delta.x(), self._panOrigin.y() + delta.y()
+            )
+            self._clampFitOffset()
+            self.update()
+            super().mouseMoveEvent(event)
+            return
         if self._draggingLoupe:
             self._loupeOrigin = event.pos() - self._dragOffset
-        elif self._showMagnifier and self._loupeRect().contains(event.pos()):
+        elif self._viewMode == "loupe" and self._showMagnifier and self._loupeRect().contains(event.pos()):
             self.setCursor(Qt.OpenHandCursor)
-        else:
+        elif self._viewMode == "loupe":
             self.unsetCursor()
-        if self._showMagnifier:
-            self.update()
+        self.update()
         super().mouseMoveEvent(event)
+
+    def _toggleViewMode(self) -> None:
+        """在「整图缩放」与「放大镜」两种模式间切换。"""
+        self._viewMode = "loupe" if self._viewMode == "fit" else "fit"
+        self._panning = False
+        self.unsetCursor()
+        if self._viewMode == "fit":
+            self._fitOffset = QPointF(0.0, 0.0)
+            self._fitAnimation.stop()
+            self._fitScale = 1.0
+            self._displayFitScale = 1.0
+        self.update()
 
     def _changeMagnifierSize(self, delta: int) -> None:
         """
@@ -506,6 +625,18 @@ class ReviewWindow(QWidget):
         delta = event.angleDelta().y()
         if not delta:
             return
+        if self._viewMode == "fit":
+            step = FIT_WHEEL_STEP if delta > 0 else -FIT_WHEEL_STEP
+            target = max(FIT_MIN_SCALE, min(FIT_MAX_SCALE, self._fitScale + step))
+            if abs(target - self._fitScale) < 1e-6:
+                return
+            self._fitScale = target
+            self._fitAnimation.stop()
+            self._fitAnimation.setStartValue(self._displayFitScale)
+            self._fitAnimation.setEndValue(target)
+            self._fitAnimation.start()
+            event.accept()
+            return
         step = 0.5 if delta > 0 else -0.5
         target = max(1.0, min(8.0, self._zoom + step))
         if abs(target - self._zoom) < 1e-6:
@@ -524,6 +655,19 @@ class ReviewWindow(QWidget):
 
         :param event: 鼠标事件
         """
+        if self._viewMode == "fit":
+            if event.button() == Qt.LeftButton:
+                self._panning = True
+                self._panStart = event.pos()
+                self._panOrigin = QPointF(self._fitOffset)
+                self.setCursor(Qt.ClosedHandCursor)
+                event.accept()
+                return
+            if event.button() == Qt.RightButton:
+                self._setIndex(-1)
+                return
+            super().mousePressEvent(event)
+            return
         if self._showMagnifier and self._loupeRect().contains(event.pos()):
             self._draggingLoupe = True
             self._dragOffset = event.pos() - self._loupeRect().topLeft()
@@ -544,6 +688,11 @@ class ReviewWindow(QWidget):
         """
         if self._draggingLoupe:
             self._draggingLoupe = False
+            self.unsetCursor()
+            event.accept()
+            return
+        if self._panning:
+            self._panning = False
             self.unsetCursor()
             event.accept()
             return

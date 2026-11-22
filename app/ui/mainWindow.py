@@ -293,13 +293,35 @@ class MainWindow(QMainWindow):
         dock.setObjectName(objectName)
         dock.setWidget(widget)
         dock.setAllowedAreas(Qt.AllDockWidgetAreas)
-        dock.setFeatures(
-            QDockWidget.DockWidgetMovable
-            | QDockWidget.DockWidgetFloatable
-            | QDockWidget.DockWidgetClosable
+        # 只要 Movable：标题栏上就不会出现「浮动 / 关闭」小图标。
+        # 关闭与浮动改由右键菜单提供（用户要求按钮隐藏）。
+        dock.setFeatures(QDockWidget.DockWidgetMovable)
+        dock.setContextMenuPolicy(Qt.CustomContextMenu)
+        dock.customContextMenuRequested.connect(
+            lambda pos, item=dock: self._showDockMenu(item, pos)
         )
         self.addDockWidget(area, dock)
         return dock
+
+    def _showDockMenu(self, dock: QDockWidget, position) -> None:
+        """
+        面板右键菜单：浮动 / 停靠到四边 / 关闭。
+
+        :param dock: 面板
+        :param position: 右键位置
+        """
+        menu = QMenu(self)
+        if dock.isFloating():
+            menu.addAction("停靠回窗口", lambda: dock.setFloating(False))
+        else:
+            menu.addAction("浮动面板", lambda: dock.setFloating(True))
+        menu.addSeparator()
+        menu.addAction("停靠到左侧", lambda: self.addDockWidget(Qt.LeftDockWidgetArea, dock))
+        menu.addAction("停靠到右侧", lambda: self.addDockWidget(Qt.RightDockWidgetArea, dock))
+        menu.addAction("停靠到下方", lambda: self.addDockWidget(Qt.BottomDockWidgetArea, dock))
+        menu.addSeparator()
+        menu.addAction("关闭面板", dock.close)
+        menu.exec_(dock.mapToGlobal(position))
 
     def _buildGridView(self) -> QListView:
         """
