@@ -766,15 +766,23 @@ class MainWindow(QMainWindow):
         """
         返回选中素材的编码列表。
 
-        用 `selectedRows(0)` 而不是 `selectedIndexes()`：表格视图下后者会
-        返回「行 × 全部列」的索引（3000 行 × 8 列 = 2.4 万个）。
+        图标视图走 `selectedIndexes()` 过滤第 0 列（IconMode 不支持行选择，
+        `selectedRows` 恒为空）；表格视图走 `selectedRows(0)`，避免
+        `selectedIndexes` 返回「行 × 全部列」的 2.4 万个索引。
         行号收集后交给模型一次取出编码，避免数千次跨语言调用。
 
         :param preferSelection: 无选中时是否回退到当前项
         :return: 编码列表
         """
         view = self._getActiveView()
-        rows = [index.row() for index in view.selectionModel().selectedRows(0)]
+        model = view.selectionModel()
+        # 表格用 selectedRows(0)（selectedIndexes 会返回行×全列，2.4 万个）；
+        # 但 IconMode 的列表视图不支持「行选择」，selectedRows 恒为空——
+        # 必须改走 selectedIndexes 过滤第 0 列，否则多选会被当成 1 条。
+        if isinstance(view, QTableView):
+            rows = [index.row() for index in model.selectedRows(0)]
+        else:
+            rows = [index.row() for index in model.selectedIndexes() if index.column() == 0]
         ids = self._model.idsAtRows(rows)
         if not ids and preferSelection and self._currentMaterialId:
             ids = [self._currentMaterialId]
