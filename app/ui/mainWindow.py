@@ -212,6 +212,9 @@ class MainWindow(QMainWindow):
         for index in range(3):
             self._splitter.setStretchFactor(index, (0, 1, 0)[index])
         self._splitter.setChildrenCollapsible(False)
+        # 默认 handle 只有 1px 且与背景同色，三区之间几乎看不出分界
+        self._splitter.setHandleWidth(5)
+        self._splitter.setOpaqueResize(True)
         self.setCentralWidget(self._splitter)
 
         self._statusLabel = QLabel("", self)
@@ -440,6 +443,7 @@ class MainWindow(QMainWindow):
 
         self._syncViewActions()
         self._syncSortActions()
+        self._styleSplitter()
         self._syncThemeActions()
 
     # ------------------------------------------------------------------ 状态恢复
@@ -2009,8 +2013,19 @@ class MainWindow(QMainWindow):
         if persist:
             self._config["theme"] = themeName
             self._scheduleConfigSave()
+        self._styleSplitter()
         self._syncThemeActions()
         self._emptyLabel.setPalette(themeManager.buildPalette(themeName))
+
+    def _styleSplitter(self) -> None:
+        """按当前主题给分割条上色，让三区边界清晰可见。"""
+        colors = themeManager.getColors(self._theme)
+        self._splitter.setStyleSheet(
+            "QSplitter::handle { background: %s; }"
+            "QSplitter::handle:hover { background: %s; }"
+            "QSplitter::handle:pressed { background: %s; }"
+            % (colors["border"], colors["hover"], colors["highlight"])
+        )
 
     def _syncThemeActions(self) -> None:
         """同步主题菜单的勾选态。"""
