@@ -1136,13 +1136,28 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(label, styles.STATUS_MESSAGE_MS)
 
     def _onReviewClosed(self) -> None:
-        """审阅窗口关闭后刷新列表（标记可能已变化）。"""
+        """阅览模式关闭：销毁覆盖层、刷新列表，并把焦点交回素材区。"""
         window = self._reviewWindow
         self._reviewWindow = None
         if window is not None:
             window.hide()
             window.deleteLater()
         self._applyFilter()
+        # 延迟设置焦点：覆盖层关闭与模型重建都会让 Qt 自己重分配焦点
+        # （实测会落到搜索框），必须在两者都完成后再抢回来。
+        QTimer.singleShot(60, self._focusMaterialArea)
+
+    def _focusMaterialArea(self, attempts: int = 6) -> None:
+        """
+        把键盘焦点交给当前素材视图（带重试）。
+
+        :param attempts: 剩余重试次数
+        """
+        view = self._getActiveView()
+        view.setFocus(Qt.OtherFocusReason)
+        if QApplication.focusWidget() is view or attempts <= 0:
+            return
+        QTimer.singleShot(80, lambda: self._focusMaterialArea(attempts - 1))
 
     def _isInside(self, widget, container) -> bool:
         """

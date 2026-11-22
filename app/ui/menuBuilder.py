@@ -143,7 +143,7 @@ class MenuBuilder:
             layoutBrowse=self._action("浏览布局（全开）"),
             layoutReview=self._action("审阅布局（隐藏导航）"),
             layoutCompact=self._action("紧凑布局（只留素材区）"),
-            reviewMode=self._action("审阅模式…（素材区焦点按空格）"),
+            reviewMode=self._action("阅览模式(空格)"),
             themeActions=[],
             reloadLibrary=self._action("重新加载库", "F5"),
             newTopFolder=self._action("新建顶层文件夹…"),
