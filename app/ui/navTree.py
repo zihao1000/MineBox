@@ -15,7 +15,6 @@ from PyQt5.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
 
 import app.config as appConfig
 from app.models.folderNode import FolderNode
-from app.ui import themeManager
 
 VIEW_ALL = "all"
 VIEW_KIND = "kind"

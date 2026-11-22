@@ -1153,6 +1153,11 @@ class PreviewPanel(QWidget):
         """清空预览。"""
         self.showMaterial(None)
 
+    def stopPlayback(self) -> None:
+        """停止播放（菜单「播放 → 停止」入口）。"""
+        self._mediaPage.stopPlayback()
+
+
     def togglePlayback(self) -> None:
         """播放 / 暂停当前音视频。"""
         if self._stack.currentIndex() == PAGE_MEDIA:

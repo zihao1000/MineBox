@@ -15,17 +15,15 @@ import time
 from pathlib import Path
 
 from PyQt5.QtCore import QEvent, QModelIndex, QProcess, QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import QDesktopServices, QFont, QPalette, QPixmap
+from PyQt5.QtGui import QDesktopServices, QFont, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QListView,
     QMainWindow,
     QMenu,
@@ -66,7 +64,6 @@ from app.ui.materialModel import (
 from app.ui.menuBuilder import MenuBuilder
 from app.ui.missingCheckWorker import MissingCheckWorker
 from app.ui.navTree import (
-    ROLE_CONTEXT,
     VIEW_ALL,
     VIEW_FAVORITE,
     VIEW_FOLDER,
@@ -744,7 +741,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 选择与预览
 
-    def _getActiveView(self):
+    def _getActiveView(self) -> QListView:
         """
         返回当前显示的视图。
 
@@ -1831,9 +1828,9 @@ class MainWindow(QMainWindow):
         return image
 
     def _onSetCoverFromCurrentFrame(self) -> None:
-        """菜单「设置封面」：用当前播放位置截帧。"""
+        """菜单「设置封面」：用当前播放位置截帧（仅视频素材）。"""
         material = self._getCurrentMaterial()
-        if material is None:
+        if material is None or material.kind != appConfig.KIND_VIDEO:
             return
         position = self._preview.getCurrentPosition()
         self._onCoverRequested(material.id, position)

@@ -891,6 +891,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | 大库全选 | 数千项全选**不得同步构建全部预览条目**：多选预览最多 `MULTI_PREVIEW_LIMIT = 300` 项，缩略图由 24ms 定时器分批解码填充；`selectionChanged` 经 100ms 单次定时器节流合并；选中数带 250ms 缓存（`currentChanged` 与 `selectionChanged` 会连着触发） |
 | 多选网格尺寸 | 开启 `setUniformItemSizes(True)` 时 Qt 会拿**第一个条目的 sizeHint** 当所有条目尺寸；条目若在图标填入前创建，空图标的 sizeHint 极小，会把后续所有图标压成指甲盖大小并互相重叠。必须给每个条目**显式 `setSizeHint`** 并同时设置 `iconSize` 与 `gridSize` |
 | 选中集查询 | 用 `selectedRows(0)` + 模型 `idsAtRows` 批量取编码，**不得**用 `selectedIndexes()`（表格下返回行×全列索引，多一个数量级）也不得逐条 `getMaterial`（O(n²)） |
+| 实测基线（3011 条素材） | 启动到首屏 ≈1.6s；全选 3011 项 ≈455ms（单帧最大停顿 <170ms）；搜索 / 清空筛选 <20ms；视图切换 <100ms；常驻内存 ≈130MB（图标缓存按预算维持在 3–18MB）。大库操作明显劣于此值时先查是否退回了「同步构建 / 逐条跨语言调用」的写法 |
 | 磁盘缺失检查 | 必须放工作线程（`MissingCheckWorker`）：3000+ 条逐个 `exists` 会让刷新卡数秒；主线程只调 `applyMissingFlags` 应用结果。窗口 `closeEvent` 里必须 `requestInterruption` + `wait`，否则窗口销毁后线程仍在跑会 abort |
 
 | 场景 | 约束 |
@@ -1240,6 +1241,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 16. **菜单栏导航区不得用 `setCornerWidget` 塞多个控件**：多个控件（含自定义控件）放进角落区域后窗口一显示就触发 Qt 内部崩溃（退出码 127、无任何输出，与虚函数异常同一表现）。必须用 `setMenuWidget` 把菜单栏与导航区装进同一个水平容器。
 17. **不得重写 `QLineEdit.sizeHint` 来固定宽度**：重写后的输入框与布局 stretch 组合时同样触发退出码 127 的内部崩溃。在 `QHBoxLayout` 中 `setFixedWidth` 会被完全尊重。
 18. **网格缩略图必须等比绘制**：`QIcon.paint(rect)` 会把位图非等比拉伸到目标区域，4:3 缩略图会被压扁。用 `icon.actualSize()` 求等比尺寸后 `drawPixmap` 居中。
+19. **跨模块调用必须过契约测试**：主窗口对 `previewPanel` / `materialModel` / `navTree` / `repository` 的方法调用，若目标方法不存在，只会在用户点到对应菜单时才 AttributeError——而槽内异常会直接 abort 进程（无提示、无 traceback）。新增或重命名协作模块方法后必须跑 `tests/api_contract_test.py`（AST 静态核对全部 `self._xxx.method` 调用）；该测试已抓到过 `PreviewPanel.stopPlayback` 缺失导致的崩溃级 bug。
 
 ---
 
