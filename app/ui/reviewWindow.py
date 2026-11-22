@@ -13,8 +13,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PyQt5.QtCore import QPoint, QRect, QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPixmap
+from PyQt5.QtCore import QEasingCurve, QPoint, QRect, QSize, Qt, QVariantAnimation, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QImage, QPainter
 from PyQt5.QtWidgets import QWidget
 
 from app.ui import styles, themeManager
@@ -25,7 +25,7 @@ FLAG_PICK = "pick"
 FLAG_REJECT = "reject"
 HISTOGRAM_WIDTH = 220
 HISTOGRAM_HEIGHT = 90
-MAGNIFIER_SIZE = 160
+MAGNIFIER_SIZE = 300
 MAGNIFIER_ZOOM = 2
 ANALYSIS_EDGE = 256
 
@@ -53,7 +53,9 @@ class ReviewWindow(QWidget):
         :param themeName: 主题设置值
         :param parent: 父控件
         """
-        super().__init__(parent, Qt.Window)
+        # 作为父窗口的子控件铺满内容区（不是全屏窗口）：
+        # 全屏模式会盖住任务栏且没有标题栏，反而不方便切出去。
+        super().__init__(parent)
         self._materials = list(materials)
         self._libraryRoot = Path(libraryRoot)
         self._theme = themeName
@@ -64,12 +66,40 @@ class ReviewWindow(QWidget):
         self._magnifierPos: QPoint | None = None
         self._showMagnifier = True
 
-        self.setWindowTitle("审阅模式")
-        self.setWindowState(Qt.WindowFullScreen)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.hide()
+        self._magnifierPos = None
+        self._showMagnifier = True
+        self._zoom = float(MAGNIFIER_ZOOM)
+        self._displayZoom = float(MAGNIFIER_ZOOM)
+        # 滚轮调倍率时用动画插值，避免放大镜瞬间跳变
+        self._zoomAnimation = QVariantAnimation(self)
+        self._zoomAnimation.setDuration(140)
+        self._zoomAnimation.setEasingCurve(QEasingCurve.OutCubic)
+        self._zoomAnimation.valueChanged.connect(self._onZoomAnimated)
+
         self._loadCurrent()
+
+    def showCovering(self) -> None:
+        """覆盖在主窗口内容区之上显示（不进入系统全屏）。"""
+        parent = self.parentWidget()
+        if parent is not None:
+            self.setGeometry(parent.rect())
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def _onZoomAnimated(self, value) -> None:
+        """
+        动画插值回调：更新当前绘制倍率并重绘。
+
+        :param value: 插值中的倍率
+        """
+        self._displayZoom = float(value)
+        if self._showMagnifier:
+            self.update()
 
     # ------------------------------------------------------------------ 数据
 
@@ -223,17 +253,15 @@ class ReviewWindow(QWidget):
         relativeY = (self._magnifierPos.y() - imageRect.y()) / max(1, imageRect.height())
         sourceX = int(relativeX * scaled.width())
         sourceY = int(relativeY * scaled.height())
-        half = MAGNIFIER_SIZE // (2 * MAGNIFIER_ZOOM)
-        crop = QRect(
-            max(0, sourceX - half),
-            max(0, sourceY - half),
-            MAGNIFIER_SIZE // MAGNIFIER_ZOOM,
-            MAGNIFIER_SIZE // MAGNIFIER_ZOOM,
-        )
+        zoom = max(1.0, self._displayZoom)
+        box = int(MAGNIFIER_SIZE * min(2.0, zoom / MAGNIFIER_ZOOM))
+        half = int(box // (2 * zoom))
+        side = max(8, int(box / zoom))
+        crop = QRect(max(0, sourceX - half), max(0, sourceY - half), side, side)
         if crop.width() <= 0 or crop.height() <= 0:
             return
         zoomed = scaled.copy(crop).scaled(
-            MAGNIFIER_SIZE, MAGNIFIER_SIZE, Qt.KeepAspectRatio, Qt.FastTransformation
+            box, box, Qt.KeepAspectRatio, Qt.SmoothTransformation
         )
         margin = 24
         target = QRect(
@@ -245,6 +273,14 @@ class ReviewWindow(QWidget):
         painter.drawImage(target, zoomed)
         painter.setPen(QColor("#ffffff"))
         painter.drawRect(target)
+
+    def fitToParent(self) -> None:
+        """铺满父窗口的内容区（主窗口尺寸变化时同步调用）。"""
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.setGeometry(0, 0, parent.width(), parent.height())
+        self.update()
 
     def _drawFooter(self, painter: QPainter, material, colors: dict) -> None:
         """
@@ -370,6 +406,27 @@ class ReviewWindow(QWidget):
         if self._showMagnifier:
             self.update()
         super().mouseMoveEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        """
+        滚轮调整放大镜倍率（1×–8×），带平滑动画。
+
+        :param event: 滚轮事件
+        """
+        delta = event.angleDelta().y()
+        if not delta:
+            return
+        step = 0.5 if delta > 0 else -0.5
+        target = max(1.0, min(8.0, self._zoom + step))
+        if abs(target - self._zoom) < 1e-6:
+            return
+        self._zoom = target
+        self._showMagnifier = True
+        self._zoomAnimation.stop()
+        self._zoomAnimation.setStartValue(self._displayZoom)
+        self._zoomAnimation.setEndValue(target)
+        self._zoomAnimation.start()
+        event.accept()
 
     def mousePressEvent(self, event) -> None:
         """

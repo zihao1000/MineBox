@@ -14,16 +14,19 @@ import tempfile
 import time
 from pathlib import Path
 
-from PyQt5.QtCore import QEvent, QModelIndex, QProcess, QSize, Qt, QTimer, QUrl
+from PyQt5.QtCore import QByteArray, QEvent, QModelIndex, QProcess, QSize, Qt, QTimer, QUrl
 from PyQt5.QtGui import QDesktopServices, QFont, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
+    QDockWidget,
     QApplication,
+    QDockWidget,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListView,
     QMainWindow,
     QMenu,
@@ -209,17 +212,21 @@ class MainWindow(QMainWindow):
         self._preview.playbackRateChanged.connect(self._onPlaybackRateChanged)
         self._preview.volumeChanged.connect(self._onVolumeChanged)
 
-        self._splitter = QSplitter(Qt.Horizontal, self)
-        self._splitter.addWidget(self._nav)
-        self._splitter.addWidget(self._materialArea)
-        self._splitter.addWidget(self._preview)
-        for index in range(3):
-            self._splitter.setStretchFactor(index, (0, 1, 0)[index])
-        self._splitter.setChildrenCollapsible(False)
-        # 默认 handle 只有 1px 且与背景同色，三区之间几乎看不出分界
-        self._splitter.setHandleWidth(5)
-        self._splitter.setOpaqueResize(True)
-        self.setCentralWidget(self._splitter)
+        # 素材区作中央控件，导航与预览都是可停靠面板：
+        # 能拖到左 / 右 / 下侧、能拖出成浮动窗口、能关闭后从「面板」菜单找回。
+        self.setCentralWidget(self._materialArea)
+        self._navDock = self._buildDock("导航", self._nav, "navDock", Qt.LeftDockWidgetArea)
+        self._navDock.visibilityChanged.connect(self._onNavDockVisibility)
+        self._previewDock = self._buildDock(
+            "预览", self._preview, "previewDock", Qt.RightDockWidgetArea
+        )
+        self._previewDock.setAllowedAreas(
+            Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea | Qt.BottomDockWidgetArea
+        )
+        self._previewDock.visibilityChanged.connect(self._onPreviewDockVisibility)
+        self.resizeDocks(
+            [self._navDock, self._previewDock], [200, 420], Qt.Horizontal
+        )
 
         self._statusLabel = QLabel("", self)
         self.statusBar().addPermanentWidget(self._statusLabel)
@@ -268,6 +275,28 @@ class MainWindow(QMainWindow):
             float(self._config.get("playbackRate", 1.0)),
             int(self._config.get("volume", 70)),
         )
+
+    def _buildDock(self, title: str, widget, objectName: str, area) -> QDockWidget:
+        """
+        构造一个可移动、可浮动、可关闭的面板。
+
+        :param title: 面板标题
+        :param widget: 面板内容
+        :param objectName: 对象名（保存布局状态时用于识别）
+        :param area: 初始停靠区域
+        :return: 面板
+        """
+        dock = QDockWidget(title, self)
+        dock.setObjectName(objectName)
+        dock.setWidget(widget)
+        dock.setAllowedAreas(Qt.AllDockWidgetAreas)
+        dock.setFeatures(
+            QDockWidget.DockWidgetMovable
+            | QDockWidget.DockWidgetFloatable
+            | QDockWidget.DockWidgetClosable
+        )
+        self.addDockWidget(area, dock)
+        return dock
 
     def _buildGridView(self) -> QListView:
         """
@@ -469,14 +498,14 @@ class MainWindow(QMainWindow):
             except (TypeError, ValueError):
                 logger.warning("窗口尺寸配置无效，使用默认值")
 
-        sizes = self._config.get("splitterSizes")
-        if isinstance(sizes, list) and len(sizes) == 3:
+        # 恢复面板布局（位置、尺寸、浮动状态）。旧配置里的
+        # splitterSizes 已弃用，不再读取。
+        dockState = self._config.get("dockState")
+        if isinstance(dockState, str) and dockState:
             try:
-                self._splitter.setSizes([int(value) for value in sizes])
-            except (TypeError, ValueError):
-                logger.warning("分割条配置无效，使用默认比例")
-        else:
-            self._splitter.setSizes([180, 760, 420])
+                self.restoreState(QByteArray.fromBase64(dockState.encode("ascii")))
+            except (ValueError, TypeError):
+                logger.warning("面板布局状态无效，使用默认布局")
 
         panels = self._config.get("panels") or {}
         showNav = bool(panels.get("nav", True))
@@ -485,8 +514,8 @@ class MainWindow(QMainWindow):
         self._actions.toggleNavArea.setChecked(showNav)
         self._actions.togglePreview.setChecked(showPreview)
         self._actions.toggleStatusBar.setChecked(showStatus)
-        self._nav.setVisible(showNav)
-        self._preview.setVisible(showPreview)
+        self._navDock.setVisible(showNav)
+        self._previewDock.setVisible(showPreview)
         self.statusBar().setVisible(showStatus)
 
         lastView = self._config.get("lastView")
@@ -830,8 +859,30 @@ class MainWindow(QMainWindow):
 
         :param visible: 是否显示
         """
-        self._preview.setVisible(visible)
+        self._previewDock.setVisible(visible)
         self._config["showPreview"] = bool(visible)
+        self._savePanelState()
+        self._scheduleConfigSave()
+
+    def _onNavDockVisibility(self, visible: bool) -> None:
+        """
+        导航面板被关闭 / 打开时同步菜单勾选态。
+
+        :param visible: 是否可见
+        """
+        self._actions.toggleNavArea.blockSignals(True)
+        self._actions.toggleNavArea.setChecked(visible)
+        self._actions.toggleNavArea.blockSignals(False)
+        self._savePanelState()
+
+    def _onPreviewDockVisibility(self, visible: bool) -> None:
+        """
+        用户直接关闭 / 拖出预览面板时同步菜单勾选态。
+
+        :param visible: 是否可见
+        """
+        if self._actions.togglePreview.isChecked() != visible:
+            self._actions.togglePreview.setChecked(visible)
         self._savePanelState()
         self._scheduleConfigSave()
 
@@ -841,7 +892,7 @@ class MainWindow(QMainWindow):
 
         :param visible: 是否显示
         """
-        self._nav.setVisible(visible)
+        self._navDock.setVisible(visible)
         self._savePanelState()
         self._scheduleConfigSave()
 
@@ -859,7 +910,7 @@ class MainWindow(QMainWindow):
         """把面板可见性写入配置。"""
         self._config["panels"] = {
             "nav": self._nav.isVisible(),
-            "preview": self._preview.isVisible(),
+            "preview": self._previewDock.isVisible(),
             "statusBar": self.statusBar().isVisible(),
         }
 
@@ -879,8 +930,8 @@ class MainWindow(QMainWindow):
         self._actions.toggleNavArea.setChecked(showNav)
         self._actions.togglePreview.setChecked(showPreview)
         self._actions.toggleStatusBar.setChecked(showStatus)
-        self._nav.setVisible(showNav)
-        self._preview.setVisible(showPreview)
+        self._navDock.setVisible(showNav)
+        self._previewDock.setVisible(showPreview)
         self.statusBar().setVisible(showStatus)
         self._savePanelState()
         self._scheduleConfigSave()
@@ -1042,7 +1093,9 @@ class MainWindow(QMainWindow):
         window.flagChanged.connect(self._onReviewFlagChanged)
         window.closedByUser.connect(self._onReviewClosed)
         self._reviewWindow = window
-        window.showFullScreen()
+        window.fitToParent()
+        window.show()
+        window.raise_()
         window.setFocus()
 
     def _onReviewFlagChanged(self, materialId: str, flag: str) -> None:
@@ -1059,8 +1112,47 @@ class MainWindow(QMainWindow):
 
     def _onReviewClosed(self) -> None:
         """审阅窗口关闭后刷新列表（标记可能已变化）。"""
+        window = self._reviewWindow
         self._reviewWindow = None
+        if window is not None:
+            window.hide()
+            window.deleteLater()
         self._applyFilter()
+
+    def keyPressEvent(self, event) -> None:
+        """
+        空格进入审阅模式。
+
+        不能只靠 QAction 的快捷键：`QListView` / `QTableView` 会在
+        `shortcutOverride` 阶段吃掉空格与 F2，导致「必须点菜单」。
+        这里在主窗口兜底处理，保证焦点在素材区时空格始终可用。
+
+        :param event: 键盘事件
+        """
+        if event.key() == Qt.Key_Space:
+            focus = QApplication.focusWidget()
+            if isinstance(focus, QLineEdit):
+                super().keyPressEvent(event)
+                return
+            if self._reviewWindow is None:
+                self._onReviewMode()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def resizeEvent(self, event) -> None:
+        """
+        主窗口尺寸变化时让审阅层与网格布局跟随。
+
+        :param event: 尺寸事件
+        """
+        if self._reviewWindow is not None:
+            self._reviewWindow.fitToParent()
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._updateGridMetrics)
+        # 审阅覆盖层要跟随主窗口尺寸，否则缩放窗口后会出现空白边
+        if self._reviewWindow is not None and self._reviewWindow.isVisible():
+            self._reviewWindow.setGeometry(self.rect())
 
     def _onRatingChanged(self, materialId: str, rating: int) -> None:
         """
@@ -2130,15 +2222,6 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, self._updateGridMetrics)
         return super().eventFilter(source, event)
 
-    def resizeEvent(self, event) -> None:
-        """
-        窗口尺寸变化时重算网格。
-
-        :param event: 尺寸事件
-        """
-        super().resizeEvent(event)
-        QTimer.singleShot(0, self._updateGridMetrics)
-
     def _onMaterialsDropped(self, materialIds: list, targetPath: list) -> None:
         """
         素材被拖到导航节点：改写分类。
@@ -2220,11 +2303,11 @@ class MainWindow(QMainWindow):
     def _styleSplitter(self) -> None:
         """按当前主题给分割条上色，让三区边界清晰可见。"""
         colors = themeManager.getColors(self._theme)
-        self._splitter.setStyleSheet(
-            "QSplitter::handle { background: %s; }"
-            "QSplitter::handle:hover { background: %s; }"
-            "QSplitter::handle:pressed { background: %s; }"
-            % (colors["border"], colors["hover"], colors["highlight"])
+        self.setStyleSheet(
+            "QMainWindow::separator { background: %s; width: 5px; height: 5px; }"
+            "QMainWindow::separator:hover { background: %s; }"
+            "QDockWidget::title { background: %s; padding: 4px 8px; }"
+            % (colors["border"], colors["highlight"], colors["altBase"])
         )
 
     def _syncThemeActions(self) -> None:
@@ -2382,7 +2465,9 @@ class MainWindow(QMainWindow):
         """把窗口尺寸、分割条比例与视图状态写入配置。"""
         rect = self.geometry()
         self._config["windowGeometry"] = [rect.x(), rect.y(), rect.width(), rect.height()]
-        self._config["splitterSizes"] = list(self._splitter.sizes())
+        self._config["dockState"] = bytes(
+            self.saveState().toBase64()
+        ).decode("ascii")
         self._config["lastView"] = {"type": self._viewMode[0], "payload": self._viewMode[1]}
         saveConfig(self._config)
 
