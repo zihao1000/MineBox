@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 
 from PyQt5 import Qsci
-from PyQt5.QtCore import QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt5.QtGui import QFont, QIcon, QImage, QImageReader, QPainter, QPixmap
+from PyQt5.QtCore import QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QIcon, QImage, QImageReader, QPainter, QPixmap
 from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
 from PyQt5.QtMultimediaWidgets import QVideoWidget
 from PyQt5.QtWidgets import (
@@ -51,6 +51,8 @@ PAGE_MISSING = 4
 PLAYBACK_RATES = ("0.5", "0.75", "1.0", "1.25", "1.5", "2.0")
 # 多选预览最多展示的条目数：3000 条全量建 item + 解码缩略图会卡死主线程
 MULTI_PREVIEW_LIMIT = 300
+# 多选预览的统一正方形缩略图边长
+MULTI_THUMB_SIZE = 96
 MULTI_ICON_BATCH = 12
 MULTI_ICON_INTERVAL_MS = 24
 POSITION_EMIT_INTERVAL_MS = 2000
@@ -898,8 +900,16 @@ class PreviewPanel(QWidget):
         self._multiList.setResizeMode(QListView.Adjust)
         self._multiList.setSelectionMode(QAbstractItemView.NoSelection)
         self._multiList.setFrameShape(QFrame.NoFrame)
-        self._multiList.setIconSize(QSize(96, 72))
-        self._multiList.setSpacing(8)
+        # 正方形格子：图标与格同尺寸。此前只设了 iconSize(96×72) 没设
+        # gridSize，条目尺寸由默认 sizeHint 决定、比图标小，300 项会叠在一起。
+        self._multiList.setIconSize(QSize(MULTI_THUMB_SIZE, MULTI_THUMB_SIZE))
+        self._multiList.setGridSize(
+            QSize(MULTI_THUMB_SIZE + 10, MULTI_THUMB_SIZE + 10)
+        )
+        self._multiList.setUniformItemSizes(True)
+        self._multiList.setWordWrap(False)
+        self._multiList.setTextElideMode(Qt.ElideNone)
+        self._multiList.setSpacing(6)
         self._multiList.setContextMenuPolicy(Qt.NoContextMenu)
         layout.addWidget(self._multiList, 1)
         return page
@@ -928,8 +938,14 @@ class PreviewPanel(QWidget):
         self._multiList.clear()
         self._multiIconQueue = list(shown)
         self._multiQueueIndex = 0
-        for material in shown:
-            self._multiList.addItem(QListWidgetItem(material.name))
+        # 显式给每个条目定尺寸：开了 uniformItemSizes 时 Qt 会拿「第一个
+        # 条目」的 sizeHint 当所有条目尺寸，而此刻图标还没填（分批加载），
+        # 空图标的 sizeHint 很小，会把后面所有图标都压成指甲盖大小。
+        itemSize = QSize(MULTI_THUMB_SIZE + 10, MULTI_THUMB_SIZE + 10)
+        for _material in shown:
+            item = QListWidgetItem("")
+            item.setSizeHint(itemSize)
+            self._multiList.addItem(item)
         self._setButtonsEnabled(False)
         if not self._multiIconTimer.isActive():
             self._multiIconTimer.start()
@@ -952,24 +968,55 @@ class PreviewPanel(QWidget):
         if self._multiQueueIndex >= len(self._multiIconQueue):
             self._multiIconTimer.stop()
 
-    def _materialIcon(self, material: Material):
+    def _materialIcon(self, material: Material) -> QIcon:
         """
-        取素材的预览小图标：优先缩略图文件，其次类型占位符号。
+        取素材的多选预览图标：**正方形画布**，原图等比装入并居中。
+
+        多选条目不再显示名称，也不保留原始宽高比——统一成正方形，
+        横图竖图混排时才不会高低不齐。
 
         :param material: 素材
-        :return: 图标或 None
+        :return: 图标
         """
+        size = MULTI_THUMB_SIZE
+        canvas = QPixmap(size, size)
+        canvas.fill(QColor(themeManager.getColors(self._theme)["thumbBackdrop"]))
+
         thumbName = getattr(material, "thumb", None)
-        libraryRoot = getattr(self, "_libraryRootRef", None) or getattr(
-            self, "_libraryRoot", None
-        )
+        libraryRoot = getattr(self, "_libraryRoot", None)
+        source = None
         if thumbName and libraryRoot:
             thumbPath = Path(libraryRoot) / thumbName
             if thumbPath.exists():
-                return QIcon(str(thumbPath))
-        glyphs = {"video": "▶", "audio": "♪", "code": "</>", "image": "🖼"}
-        glyph = glyphs.get(material.kind, "🖼")
-        return QIcon()
+                source = QPixmap(str(thumbPath))
+        painter = QPainter(canvas)
+        try:
+            if source is not None and not source.isNull():
+                # 等比放大到覆盖正方形，再居中裁剪——既不变形又填满格子
+                scaled = source.scaled(
+                    size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
+                )
+                sourceX = max(0, (scaled.width() - size) // 2)
+                sourceY = max(0, (scaled.height() - size) // 2)
+                painter.drawPixmap(
+                    QRect(0, 0, size, size), scaled,
+                    QRect(sourceX, sourceY, size, size),
+                )
+            else:
+                glyphs = {
+                    appConfig.KIND_VIDEO: "▶",
+                    appConfig.KIND_AUDIO: "♪",
+                    appConfig.KIND_CODE: "</>",
+                }
+                painter.setPen(QColor(themeManager.getColors(self._theme)["subText"]))
+                glyphFont = QFont(self.font())
+                glyphFont.setPointSize(max(12, size // 4))
+                painter.setFont(glyphFont)
+                painter.drawText(canvas.rect(), Qt.AlignCenter,
+                                 glyphs.get(material.kind, "🖼"))
+        finally:
+            painter.end()
+        return QIcon(canvas)
 
     def _buildHintPage(self, text: str) -> QWidget:
         """
