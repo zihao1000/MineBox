@@ -178,6 +178,7 @@ class MaterialRepository:
         tags: list[str] | None = None,
         condition: FilterCondition | None = None,
         sortKey: str = "updated",
+        tagPrefix: str | None = None,
     ) -> list[Material]:
         """
         按分类、关键词、类型、标签与高级条件筛选素材。
@@ -194,6 +195,7 @@ class MaterialRepository:
         :param tags: 必须同时具备的标签
         :param condition: 高级筛选条件
         :param sortKey: 排序键：`updated`（默认）/ `name` / `rating` / `usage`
+        :param tagPrefix: 标签前缀（层级标签用）：命中该前缀自身或 `前缀/子级`
         :return: 命中素材，按指定键排序
         """
         keywords = [token for token in searchText.lower().split() if token]
@@ -213,6 +215,14 @@ class MaterialRepository:
             if requiredTags:
                 owned = {tag.lower() for tag in material.tags}
                 if any(tag not in owned for tag in requiredTags):
+                    continue
+            if tagPrefix:
+                prefix = tagPrefix.lower()
+                nestedPrefix = prefix + "/"
+                if not any(
+                    tag.lower() == prefix or tag.lower().startswith(nestedPrefix)
+                    for tag in material.tags
+                ):
                     continue
             if keywords and not all(material.matchesKeyword(token) for token in keywords):
                 continue
@@ -460,6 +470,24 @@ class MaterialRepository:
         if author is not None:
             material.author = author[:40]
         material.touch()
+        self._dirty = True
+        return True
+
+    def setFlag(self, materialId: str, flag: str) -> bool:
+        """
+        设置审阅标记（选取 / 排除 / 清除），不刷新 `updatedAt`。
+
+        :param materialId: 素材编码
+        :param flag: `pick` / `reject` / 空字符串
+        :return: 成功返回 True
+        """
+        material = self.getMaterial(materialId)
+        if material is None:
+            return False
+        clean = flag if flag in ("pick", "reject") else ""
+        if material.flag == clean:
+            return True
+        material.flag = clean
         self._dirty = True
         return True
 

@@ -22,6 +22,7 @@ VIEW_FAVORITE = "favorite"
 VIEW_RECENT = "recent"
 VIEW_FOLDER = "folder"
 VIEW_TAG = "tag"
+VIEW_SAVED = "saved"
 
 ROLE_CONTEXT = Qt.UserRole + 1
 
@@ -64,6 +65,7 @@ class NavTree(QTreeWidget):
         uncategorizedCount: int,
         tagCounts: list[tuple[str, int]],
         themeName: str,
+        savedSearches: list[dict] | None = None,
     ) -> None:
         """
         重建整棵树并尽量保持原有选中项与勾选状态。
@@ -72,6 +74,7 @@ class NavTree(QTreeWidget):
         :param uncategorizedCount: 未分类素材数量
         :param tagCounts: (标签, 数量) 列表
         :param themeName: 当前主题设置值
+        :param savedSearches: 智能集合列表（每项含 name 与条件字典）
         """
         previousContext = self.getCurrentContext()
 
@@ -102,20 +105,87 @@ class NavTree(QTreeWidget):
             folderHeader.addChild(uncategorized)
             folderHeader.setExpanded(True)
 
+            if savedSearches:
+                savedHeader = self._createHeader("智能集合")
+                self.addTopLevelItem(savedHeader)
+                for entry in savedSearches:
+                    name = str(entry.get("name") or "").strip()
+                    if not name:
+                        continue
+                    item = QTreeWidgetItem([name])
+                    item.setData(0, ROLE_CONTEXT, {"type": VIEW_SAVED, "payload": name})
+                    item.setToolTip(0, f"应用已保存的筛选：{name}（右键可删除）")
+                    item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+                    savedHeader.addChild(item)
+                savedHeader.setExpanded(True)
+
             if tagCounts:
                 tagHeader = self._createHeader("标签")
                 self.addTopLevelItem(tagHeader)
-                for tag, count in tagCounts:
-                    item = QTreeWidgetItem([f"#{tag}（{count}）"])
-                    item.setData(0, ROLE_CONTEXT, {"type": VIEW_TAG, "payload": tag})
-                    item.setToolTip(0, f"显示全部带「{tag}」标签的素材")
-                    item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+                for item in self._buildTagItems(tagCounts):
                     tagHeader.addChild(item)
                 tagHeader.setExpanded(True)
         finally:
             self._suppressSignals = False
 
         self._restoreSelection(previousContext)
+
+    def _buildTagItems(self, tagCounts: list[tuple[str, int]]) -> list[QTreeWidgetItem]:
+        """
+        把扁平标签列表按 `/` 分层构建成树。
+
+        层级标签（`MC/物品/工具`）不再平铺，而是折叠成 `MC → 物品 → 工具`。
+        每层的计数是该层级下所有标签的**合计**——点击父级标签会命中整棵
+        子树（与文件夹的精确匹配不同，标签天然是"包含关系"）。
+
+        :param tagCounts: (标签, 数量) 列表
+        :return: 顶层条目列表
+        """
+        roots: dict[str, dict] = {}
+
+        def ensure(segments: list[str]) -> dict:
+            node = roots.setdefault(
+                segments[0],
+                {"name": segments[0], "path": segments[:1], "own": 0, "children": {}},
+            )
+            current = node
+            for depth in range(1, len(segments)):
+                current = current["children"].setdefault(
+                    segments[depth],
+                    {"name": segments[depth], "path": segments[: depth + 1], "own": 0, "children": {}},
+                )
+            return current
+
+        def accumulate(node: dict) -> int:
+            total = node["own"]
+            for child in node["children"].values():
+                total += accumulate(child)
+            node["total"] = total
+            return total
+
+        def build(node: dict, depth: int) -> QTreeWidgetItem:
+            prefix = "/".join(node["path"])
+            count = node.get("total", node["own"])
+            label = f"{'#' if depth == 0 else ''}{node['name']}（{count}）"
+            item = QTreeWidgetItem([label])
+            item.setData(0, ROLE_CONTEXT, {"type": VIEW_TAG, "payload": prefix})
+            item.setToolTip(0, f"显示带「{prefix}」或其子级标签的素材")
+            item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+            for child in sorted(node["children"].values(), key=lambda n: (-n.get("total", 0), n["name"])):
+                item.addChild(build(child, depth + 1))
+            return item
+
+        for tag, count in tagCounts:
+            segments = [part.strip() for part in str(tag).split("/") if part.strip()]
+            if not segments:
+                continue
+            ensure(segments)["own"] += count
+        for node in roots.values():
+            accumulate(node)
+        return [
+            build(node, 0)
+            for node in sorted(roots.values(), key=lambda n: (-n.get("total", 0), n["name"]))
+        ]
 
     def _createHeader(self, text: str) -> QTreeWidgetItem:
         """

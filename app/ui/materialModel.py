@@ -8,17 +8,40 @@
 from __future__ import annotations
 
 import logging
+import hashlib
+import os
+import tempfile
 from collections import OrderedDict
 from pathlib import Path
 
-from PyQt5.QtCore import QAbstractTableModel, QMimeData, QModelIndex, QRect, QSize, Qt, QTimer
-from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PyQt5.QtCore import QAbstractTableModel, QFile, QMimeData, QModelIndex, QRect, QSize, Qt, QTimer
+from PyQt5.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
 
 import app.config as appConfig
 from app.models.material import Material
 from app.ui import formats, styles, themeManager
 
 MIME_MATERIAL_IDS = "application/x-sucai-ids"
+
+# 图标磁盘缓存：把「解码 320×240 缩略图 + 缩放合成」的结果存成小 PNG，
+# 下次启动直接读，省掉重复解码。缓存放用户缓存目录，**不污染素材库**
+# （库根目录必须保持「只有素材文件 + 索引」的平铺结构）。
+ICON_CACHE_MAX_BYTES = 200 * 1024 * 1024
+ICON_CACHE_QUEUE_LIMIT = 800
+ICON_CACHE_WRITE_BATCH = 8
+ICON_CACHE_FLUSH_MS = 30
+
+
+def iconCacheRoot(libraryRoot: Path) -> Path:
+    """
+    返回某素材库对应的图标缓存目录。
+
+    :param libraryRoot: 库根目录
+    :return: 缓存目录（按库路径哈希隔离）
+    """
+    base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir())
+    digest = hashlib.sha1(str(libraryRoot).encode("utf-8")).hexdigest()[:12]
+    return base / appConfig.APP_NAME / "iconCache" / digest
 
 # 代码缩略图统一用深色卡片，不随界面主题变化：
 # 它模仿编辑器截图，浅色卡片在浅色界面里反而看不出是代码。
@@ -68,6 +91,7 @@ class MaterialModel(QAbstractTableModel):
         self._theme = themeName
         self._materials: list[Material] = []
         self._iconCache: "OrderedDict[str, QIcon]" = OrderedDict()
+        self._cacheDir = self._prepareCacheDir()
         self._iconCacheBytes = 0
         self._placeholderCache: dict[str, QIcon] = {}
         self._pendingRows: list[int] = []
@@ -76,6 +100,63 @@ class MaterialModel(QAbstractTableModel):
         self._flushTimer.setInterval(styles.ICON_FLUSH_INTERVAL_MS)
         self._flushTimer.timeout.connect(self._flushPendingIcons)
         self._flushTimer.start()
+        # 延迟清理超限缓存。定时器必须挂在模型自己身上：用
+        # QTimer.singleShot 绑窗口方法时，窗口关闭后回调仍会触发，
+        # 访问已销毁的 C++ 对象会直接 abort（退出码 127）。
+        self._pruneTimer = QTimer(self)
+        self._pruneTimer.setSingleShot(True)
+        self._pruneTimer.setInterval(4000)
+        self._pruneTimer.timeout.connect(self.pruneIconCache)
+        self._pruneTimer.start()
+        self._cacheWriteQueue: list[tuple[Path, "QImage"]] = []
+        self._cacheFlushTimer = QTimer(self)
+        self._cacheFlushTimer.setInterval(ICON_CACHE_FLUSH_MS)
+        self._cacheFlushTimer.timeout.connect(self._flushCacheWrites)
+        self._cacheFlushTimer.start()
+        # 延迟清理超限缓存。定时器必须挂在模型自己身上：用
+        # QTimer.singleShot 绑窗口方法时，窗口关闭后回调仍会触发，
+        # 访问已销毁的 C++ 对象会直接 abort（退出码 127）。
+        self._pruneTimer = QTimer(self)
+        self._pruneTimer.setSingleShot(True)
+        self._pruneTimer.setInterval(4000)
+        self._pruneTimer.timeout.connect(self.pruneIconCache)
+        self._pruneTimer.start()
+        self._cacheFlushTimer = QTimer(self)
+        self._cacheFlushTimer.setInterval(ICON_CACHE_FLUSH_MS)
+        self._cacheFlushTimer.timeout.connect(self._flushCacheWrites)
+        self._cacheFlushTimer.start()
+
+    def _prepareCacheDir(self) -> Path | None:
+        """
+        准备图标缓存目录；不可写时返回 None（退化为内存缓存）。
+
+        :return: 缓存目录或 None
+        """
+        try:
+            directory = iconCacheRoot(self._root)
+            directory.mkdir(parents=True, exist_ok=True)
+            self._dropLegacyCache(directory)
+            return directory
+        except OSError:
+            logger.warning("图标缓存目录不可用，改用纯内存缓存")
+            return None
+
+    @staticmethod
+    def _dropLegacyCache(directory: Path) -> None:
+        """
+        清理旧格式缓存（早期版本写的是 PNG，之后改为 JPG）。
+
+        用 `QFile.remove` 而不是 `Path.unlink`：某些环境对 Python 的删除
+        调用做了拦截/重定向，Qt 的文件接口在同样环境下可正常工作。
+
+        :param directory: 缓存目录
+        """
+        try:
+            entries = list(directory.glob("*.png"))
+        except OSError:
+            return
+        for path in entries:
+            QFile.remove(str(path))
 
     def setLibraryRoot(self, libraryRoot: Path) -> None:
         """
@@ -84,6 +165,7 @@ class MaterialModel(QAbstractTableModel):
         :param libraryRoot: 新的库根目录
         """
         self._root = Path(libraryRoot)
+        self._cacheDir = self._prepareCacheDir()
         self._iconCache.clear()
         self._iconCacheBytes = 0
         self._placeholderCache.clear()
@@ -136,7 +218,10 @@ class MaterialModel(QAbstractTableModel):
         """
         self.beginResetModel()
         self._materials = list(materials)
-        self._pendingRows = list(range(len(self._materials)))
+        # 不预先把全部行标记为待生成：3000 条库会在启动后台狂解码
+        # 3000 张缩略图（用户未必会看），既耗 CPU 又占内存。
+        # 只有视图真正请求某行的图标时才入队（可视区按需加载）。
+        self._pendingRows = []
         self.endResetModel()
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.AscendingOrder) -> None:
@@ -493,10 +578,118 @@ class MaterialModel(QAbstractTableModel):
         thumbPath = self._root / material.thumb
         if not thumbPath.is_file():
             return self._getPlaceholder(material)
+        cached = self._readIconCache(material, thumbPath)
+        if cached is not None:
+            return cached
         source = QPixmap(str(thumbPath))
         if source.isNull():
             return self._getPlaceholder(material)
-        return QIcon(self._composeCanvas(source))
+        canvas = self._composeCanvas(source)
+        self._writeIconCache(material, thumbPath, canvas)
+        return QIcon(canvas)
+
+    def _iconCachePath(self, material: Material, thumbPath: Path) -> Path:
+        """
+        生成图标缓存的磁盘路径。
+
+        键里带缩略图 mtime：替换内容或重设封面后自动失效，无需手动清理。
+
+        :param material: 素材
+        :param thumbPath: 缩略图文件
+        :return: 缓存文件路径
+        """
+        try:
+            stamp = int(thumbPath.stat().st_mtime)
+        except OSError:
+            stamp = 0
+        size = self._iconSize.width()
+        themeKey = "d" if themeManager.resolveTheme(self._theme) == "dark" else "l"
+        name = f"{material.id}-{size}-{themeKey}-{stamp}.jpg"
+        return self._cacheDir / name
+
+    def _readIconCache(self, material: Material, thumbPath: Path) -> QIcon | None:
+        """
+        尝试从磁盘缓存读取图标。
+
+        :param material: 素材
+        :param thumbPath: 缩略图文件
+        :return: 命中时返回图标，否则 None
+        """
+        if self._cacheDir is None:
+            return None
+        path = self._iconCachePath(material, thumbPath)
+        if not path.is_file():
+            return None
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            return None
+        return QIcon(pixmap)
+
+    def _writeIconCache(
+        self, material: Material, thumbPath: Path, canvas: QPixmap
+    ) -> None:
+        """
+        把合成结果排入磁盘缓存写入队列。
+
+        直接同步写 3000 张会让首次滚动卡几十秒，因此只做入队，
+        由定时器每 30ms 写一小批；队列超长时丢弃（下次滚动再补）。
+
+        :param material: 素材
+        :param thumbPath: 缩略图文件
+        :param canvas: 已合成的画布
+        """
+        if self._cacheDir is None:
+            return
+        if len(self._cacheWriteQueue) >= ICON_CACHE_QUEUE_LIMIT:
+            return
+        self._cacheWriteQueue.append(
+            (self._iconCachePath(material, thumbPath), canvas.toImage())
+        )
+
+    def _flushCacheWrites(self) -> None:
+        """定时器槽：把队列中的图标分批写入磁盘。"""
+        if not self._cacheWriteQueue:
+            return
+        batch = self._cacheWriteQueue[:ICON_CACHE_WRITE_BATCH]
+        del self._cacheWriteQueue[:ICON_CACHE_WRITE_BATCH]
+        for path, image in batch:
+            try:
+                image.save(str(path), "JPG", 80)
+            except (OSError, RuntimeError):
+                logger.warning("图标缓存写入失败：%s", path)
+
+    def pruneIconCache(self) -> int:
+        """
+        清理超出容量上限的缓存文件（按修改时间从旧到新删）。
+
+        :return: 删除的文件数
+        """
+        if self._cacheDir is None or not self._cacheDir.is_dir():
+            return 0
+        entries = []
+        total = 0
+        for path in self._cacheDir.iterdir():
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            entries.append((stat.st_mtime, stat.st_size, path))
+            total += stat.st_size
+        if total <= ICON_CACHE_MAX_BYTES:
+            return 0
+        entries.sort()
+        removed = 0
+        for _mtime, size, path in entries:
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            total -= size
+            removed += 1
+            if total <= ICON_CACHE_MAX_BYTES:
+                break
+        logger.info("图标缓存清理：删除 %d 个文件", removed)
+        return removed
 
     def _composeCanvas(self, source: QPixmap) -> QPixmap:
         """

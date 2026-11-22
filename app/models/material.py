@@ -53,6 +53,7 @@ class Material:
     tags: list[str] = field(default_factory=list)
     favorite: bool = False
     rating: int = 0
+    flag: str = ""
     source: str = ""
     author: str = ""
     note: str = ""
@@ -144,6 +145,7 @@ class Material:
             "tags": list(self.tags),
             "favorite": self.favorite,
             "rating": self.rating,
+            "flag": self.flag,
             "source": self.source,
             "author": self.author,
             "note": self.note,
@@ -207,6 +209,7 @@ class Material:
             tags=[str(tag) for tag in tags],
             favorite=bool(data.get("favorite", False)),
             rating=max(0, min(5, int(data.get("rating") or 0))),
+            flag=str(data.get("flag") or ""),
             source=str(data.get("source") or ""),
             author=str(data.get("author") or ""),
             note=str(data.get("note") or ""),

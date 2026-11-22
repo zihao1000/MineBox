@@ -59,8 +59,16 @@ class MenuActions:
     favoriteOnly: QAction
     recentOnly: QAction
     advancedFilter: QAction
+    saveSearch: QAction
+    manageSearches: QAction
     clearFilter: QAction
     togglePreview: QAction
+    toggleNavArea: QAction
+    toggleStatusBar: QAction
+    layoutBrowse: QAction
+    layoutReview: QAction
+    layoutCompact: QAction
+    reviewMode: QAction
     themeActions: list[QAction]
     reloadLibrary: QAction
 
@@ -126,8 +134,16 @@ class MenuBuilder:
             favoriteOnly=self._action("仅看收藏"),
             recentOnly=self._action("最近使用"),
             advancedFilter=self._action("高级筛选…", "Ctrl+Shift+F"),
+            saveSearch=self._action("保存当前搜索为智能集合…"),
+            manageSearches=self._action("管理智能集合…"),
             clearFilter=self._action("清除筛选"),
-            togglePreview=self._action("显示预览区"),
+            togglePreview=self._action("显示预览区", checkable=True),
+            toggleNavArea=self._action("显示导航区", checkable=True),
+            toggleStatusBar=self._action("显示状态栏", checkable=True),
+            layoutBrowse=self._action("浏览布局（全开）"),
+            layoutReview=self._action("审阅布局（隐藏导航）"),
+            layoutCompact=self._action("紧凑布局（只留素材区）"),
+            reviewMode=self._action("审阅模式…", "F2"),
             themeActions=[],
             reloadLibrary=self._action("重新加载库", "F5"),
             newTopFolder=self._action("新建顶层文件夹…"),
@@ -273,11 +289,24 @@ class MenuBuilder:
         menu.addSeparator()
 
         menu.addAction(actions.advancedFilter)
+        menu.addAction(actions.saveSearch)
+        menu.addAction(actions.manageSearches)
         menu.addAction(actions.clearFilter)
         menu.addSeparator()
         actions.togglePreview.setCheckable(True)
         actions.togglePreview.setChecked(True)
         menu.addAction(actions.togglePreview)
+
+        panelMenu = menu.addMenu("面板")
+        panelMenu.addAction(actions.toggleNavArea)
+        panelMenu.addAction(actions.togglePreview)
+        panelMenu.addAction(actions.toggleStatusBar)
+        panelMenu.addSeparator()
+        panelMenu.addAction(actions.layoutBrowse)
+        panelMenu.addAction(actions.layoutReview)
+        panelMenu.addAction(actions.layoutCompact)
+        menu.addSeparator()
+        menu.addAction(actions.reviewMode)
         menu.addSeparator()
 
         themeMenu = menu.addMenu("主题")
@@ -353,15 +382,20 @@ class MenuBuilder:
         menu.addAction(actions.shortcutList)
         menu.addAction(actions.aboutApp)
 
-    def _action(self, text: str, shortcut: str | None = None) -> QAction:
+    def _action(
+        self, text: str, shortcut: str | None = None, checkable: bool = False
+    ) -> QAction:
         """
         创建一个菜单项。
 
         :param text: 显示文本
         :param shortcut: 快捷键字符串
+        :param checkable: 是否为可勾选项
         :return: QAction 实例
         """
         action = QAction(text, self._window)
         if shortcut:
             action.setShortcut(shortcut)
+        if checkable:
+            action.setCheckable(True)
         return action

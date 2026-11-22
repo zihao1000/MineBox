@@ -69,11 +69,13 @@ from app.ui.navTree import (
     VIEW_FOLDER,
     VIEW_KIND,
     VIEW_RECENT,
+    VIEW_SAVED,
     VIEW_TAG,
     NavTree,
 )
 from app.ui.preferencesDialog import PreferencesDialog
 from app.ui.previewPanel import PreviewPanel
+from app.ui.reviewWindow import ReviewWindow
 
 logger = logging.getLogger(__name__)
 
@@ -110,11 +112,16 @@ class MainWindow(QMainWindow):
         self._sortKey = str(config.get("sortKey", "updated"))
         self._searchText = ""
         self._condition = FilterCondition()
+        self._savedSearches: list[dict] = [
+            entry for entry in (config.get("savedSearches") or [])
+            if isinstance(entry, dict) and entry.get("name")
+        ]
         self._currentMaterialId: str | None = None
         self._refreshing = False
         self._worker: ImportWorker | None = None
         self._progressDialog: QProgressDialog | None = None
         self._missingWorker: MissingCheckWorker | None = None
+        self._reviewWindow: ReviewWindow | None = None
         self._closeAfterImport = False
         self._selCountCache: int | None = None
         self._selCountAt = 0.0
@@ -403,8 +410,16 @@ class MainWindow(QMainWindow):
             lambda: self._setViewModeType(VIEW_RECENT, None)
         )
         actions.advancedFilter.triggered.connect(self._onAdvancedFilter)
+        actions.saveSearch.triggered.connect(self._onSaveSearch)
+        actions.manageSearches.triggered.connect(self._onManageSavedSearches)
         actions.clearFilter.triggered.connect(self._onClearFilter)
         actions.togglePreview.toggled.connect(self._onTogglePreview)
+        actions.toggleNavArea.toggled.connect(self._onToggleNavArea)
+        actions.toggleStatusBar.toggled.connect(self._onToggleStatusBar)
+        actions.layoutBrowse.triggered.connect(lambda: self._applyLayoutPreset("browse"))
+        actions.layoutReview.triggered.connect(lambda: self._applyLayoutPreset("review"))
+        actions.layoutCompact.triggered.connect(lambda: self._applyLayoutPreset("compact"))
+        actions.reviewMode.triggered.connect(self._onReviewMode)
         for action in actions.themeActions:
             action.triggered.connect(
                 lambda _checked=False, item=action: self._applyTheme(str(item.data()))
@@ -463,9 +478,16 @@ class MainWindow(QMainWindow):
         else:
             self._splitter.setSizes([180, 760, 420])
 
-        showPreview = bool(self._config.get("showPreview", True))
+        panels = self._config.get("panels") or {}
+        showNav = bool(panels.get("nav", True))
+        showPreview = bool(panels.get("preview", self._config.get("showPreview", True)))
+        showStatus = bool(panels.get("statusBar", True))
+        self._actions.toggleNavArea.setChecked(showNav)
         self._actions.togglePreview.setChecked(showPreview)
+        self._actions.toggleStatusBar.setChecked(showStatus)
+        self._nav.setVisible(showNav)
         self._preview.setVisible(showPreview)
+        self.statusBar().setVisible(showStatus)
 
         lastView = self._config.get("lastView")
         self._refreshing = True
@@ -550,6 +572,7 @@ class MainWindow(QMainWindow):
                 self._repository.getUncategorizedCount(),
                 self._repository.getTagCounts(),
                 self._theme,
+                self._savedSearches,
             )
             self._nav.selectContext(self._buildNavContext())
         finally:
@@ -594,9 +617,10 @@ class MainWindow(QMainWindow):
             )
 
         if viewType == VIEW_TAG:
+            # 标签支持层级（`MC/物品/工具`）：点父级标签时命中整棵子树
             return self._repository.query(
-                self._searchText, None, set(), [str(payload or "")], self._condition,
-                sortKey=self._sortKey,
+                self._searchText, None, set(), [], self._condition,
+                sortKey=self._sortKey, tagPrefix=str(payload or ""),
             )
 
         if viewType == VIEW_FAVORITE:
@@ -680,6 +704,9 @@ class MainWindow(QMainWindow):
         """
         if self._refreshing:
             return
+        if viewType == VIEW_SAVED:
+            self._applySavedSearch(str(payload or ""))
+            return
         if viewType == VIEW_FOLDER:
             self._viewMode = (VIEW_FOLDER, list(payload or []))
         elif viewType in (VIEW_KIND, VIEW_TAG):
@@ -706,6 +733,74 @@ class MainWindow(QMainWindow):
         self._nav.selectContext(self._buildNavContext())
         self._syncViewActions()
         self._applyFilter()
+
+    def _onSaveSearch(self) -> None:
+        """把当前搜索词与高级筛选条件保存为智能集合。"""
+        if not self._searchText.strip() and not self._condition.isActive():
+            QMessageBox.information(
+                self, "保存搜索", "当前没有搜索词或筛选条件，无需保存。"
+            )
+            return
+        suggested = self._searchText.strip() or "智能集合"
+        name, ok = QInputDialog.getText(self, "保存为智能集合", "名称：", text=suggested)
+        name = name.strip()
+        if not ok or not name:
+            return
+        entry = {
+            "name": name,
+            "searchText": self._searchText.strip(),
+            "condition": self._condition.toDict(),
+        }
+        self._savedSearches = [
+            item for item in self._savedSearches if item.get("name") != name
+        ]
+        self._savedSearches.append(entry)
+        self._persistSavedSearches()
+        self._refreshAll()
+        self.statusBar().showMessage(f"已保存智能集合「{name}」", styles.STATUS_MESSAGE_MS)
+
+    def _applySavedSearch(self, name: str) -> None:
+        """
+        应用智能集合：还原搜索词与筛选条件。
+
+        :param name: 集合名称
+        """
+        entry = next(
+            (item for item in self._savedSearches if item.get("name") == name), None
+        )
+        if entry is None:
+            return
+        self._condition = FilterCondition.fromDict(entry.get("condition") or {})
+        self._searchText = str(entry.get("searchText") or "")
+        self._explorerBar.getSearchBox().setText(self._searchText)
+        self._viewMode = (VIEW_ALL, None)
+        self._config["lastView"] = {"type": VIEW_ALL, "payload": None}
+        self._syncViewActions()
+        self._applyFilter()
+        self.statusBar().showMessage(f"已应用智能集合「{name}」", styles.STATUS_MESSAGE_MS)
+
+    def _onManageSavedSearches(self) -> None:
+        """管理智能集合：选择并删除。"""
+        if not self._savedSearches:
+            QMessageBox.information(self, "智能集合", "还没有保存过智能集合。")
+            return
+        names = [str(item.get("name")) for item in self._savedSearches]
+        name, ok = QInputDialog.getItem(
+            self, "管理智能集合", "选择要删除的集合：", names, 0, False
+        )
+        if not ok or not name:
+            return
+        self._savedSearches = [
+            item for item in self._savedSearches if item.get("name") != name
+        ]
+        self._persistSavedSearches()
+        self._refreshAll()
+        self.statusBar().showMessage(f"已删除智能集合「{name}」", styles.STATUS_MESSAGE_MS)
+
+    def _persistSavedSearches(self) -> None:
+        """把智能集合写入配置并立即落盘。"""
+        self._config["savedSearches"] = self._savedSearches
+        self._saveConfigNow()
 
     def _retargetTagView(self, oldTag: str, newTag: str) -> None:
         """
@@ -737,7 +832,62 @@ class MainWindow(QMainWindow):
         """
         self._preview.setVisible(visible)
         self._config["showPreview"] = bool(visible)
+        self._savePanelState()
         self._scheduleConfigSave()
+
+    def _onToggleNavArea(self, visible: bool) -> None:
+        """
+        显示或隐藏左侧导航区。
+
+        :param visible: 是否显示
+        """
+        self._nav.setVisible(visible)
+        self._savePanelState()
+        self._scheduleConfigSave()
+
+    def _onToggleStatusBar(self, visible: bool) -> None:
+        """
+        显示或隐藏状态栏。
+
+        :param visible: 是否显示
+        """
+        self.statusBar().setVisible(visible)
+        self._savePanelState()
+        self._scheduleConfigSave()
+
+    def _savePanelState(self) -> None:
+        """把面板可见性写入配置。"""
+        self._config["panels"] = {
+            "nav": self._nav.isVisible(),
+            "preview": self._preview.isVisible(),
+            "statusBar": self.statusBar().isVisible(),
+        }
+
+    def _applyLayoutPreset(self, preset: str) -> None:
+        """
+        应用面板布局预设。
+
+        :param preset: browse（全开）/ review（隐藏导航）/ compact（只留素材区）
+        """
+        presets = {
+            "browse": (True, True, True),
+            "review": (False, True, True),
+            "compact": (False, False, False),
+        }
+        showNav, showPreview, showStatus = presets.get(preset, presets["browse"])
+        # 直接设勾选态会触发各自的 toggled 槽，从而统一走同一条应用路径
+        self._actions.toggleNavArea.setChecked(showNav)
+        self._actions.togglePreview.setChecked(showPreview)
+        self._actions.toggleStatusBar.setChecked(showStatus)
+        self._nav.setVisible(showNav)
+        self._preview.setVisible(showPreview)
+        self.statusBar().setVisible(showStatus)
+        self._savePanelState()
+        self._scheduleConfigSave()
+        labels = {"browse": "浏览布局", "review": "审阅布局", "compact": "紧凑布局"}
+        self.statusBar().showMessage(
+            f"已切换{labels.get(preset, preset)}", styles.STATUS_MESSAGE_MS
+        )
 
     # ------------------------------------------------------------------ 选择与预览
 
@@ -869,6 +1019,48 @@ class MainWindow(QMainWindow):
                 index = self._model.index(row, 0)
                 view.setCurrentIndex(index)
                 return
+
+    def _onReviewMode(self) -> None:
+        """进入全屏审阅模式（从当前视图的素材序列开始）。"""
+        materials = [
+            self._model.materialAt(row)
+            for row in range(self._model.rowCount())
+            if self._model.materialAt(row) is not None
+        ]
+        if not materials:
+            QMessageBox.information(self, "审阅模式", "当前视图没有可审阅的素材。")
+            return
+        startIndex = 0
+        if self._currentMaterialId:
+            for index, material in enumerate(materials):
+                if material.id == self._currentMaterialId:
+                    startIndex = index
+                    break
+        window = ReviewWindow(
+            materials, startIndex, self._repository.getLibraryRoot(), self._theme, self
+        )
+        window.flagChanged.connect(self._onReviewFlagChanged)
+        window.closedByUser.connect(self._onReviewClosed)
+        self._reviewWindow = window
+        window.showFullScreen()
+        window.setFocus()
+
+    def _onReviewFlagChanged(self, materialId: str, flag: str) -> None:
+        """
+        审阅窗口修改标记后落盘。
+
+        :param materialId: 素材编码
+        :param flag: pick / reject / 空
+        """
+        if self._repository.setFlag(materialId, flag):
+            self._saveNow()
+            label = {"pick": "已选取", "reject": "已排除"}.get(flag, "已清除标记")
+            self.statusBar().showMessage(label, styles.STATUS_MESSAGE_MS)
+
+    def _onReviewClosed(self) -> None:
+        """审阅窗口关闭后刷新列表（标记可能已变化）。"""
+        self._reviewWindow = None
+        self._applyFilter()
 
     def _onRatingChanged(self, materialId: str, rating: int) -> None:
         """
@@ -1071,6 +1263,8 @@ class MainWindow(QMainWindow):
             return "收藏"
         if viewType == VIEW_RECENT:
             return "最近使用"
+        if viewType == VIEW_SAVED:
+            return f"智能集合：{payload}"
         return "全部素材"
 
     def _updateActionStates(self) -> None:
@@ -2014,6 +2208,7 @@ class MainWindow(QMainWindow):
             self._repository.getUncategorizedCount(),
             self._repository.getTagCounts(),
             themeName,
+            self._savedSearches,
         )
         if persist:
             self._config["theme"] = themeName

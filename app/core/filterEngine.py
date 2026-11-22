@@ -55,6 +55,60 @@ class FilterCondition:
     favorite: str | None = None
     minRating: int | None = None
 
+    def toDict(self) -> dict:
+        """
+        序列化为可存入配置的字典（用于智能集合）。
+
+        :return: 字典
+        """
+        return {
+            "kinds": sorted(self.kinds),
+            "minSizeBytes": self.minSizeBytes,
+            "maxSizeBytes": self.maxSizeBytes,
+            "minWidth": self.minWidth,
+            "maxWidth": self.maxWidth,
+            "minHeight": self.minHeight,
+            "maxHeight": self.maxHeight,
+            "orientation": self.orientation,
+            "minDurationMs": self.minDurationMs,
+            "maxDurationMs": self.maxDurationMs,
+            "createdAfter": self.createdAfter,
+            "createdBefore": self.createdBefore,
+            "updatedAfter": self.updatedAfter,
+            "updatedBefore": self.updatedBefore,
+            "favorite": self.favorite,
+            "minRating": self.minRating,
+        }
+
+    @classmethod
+    def fromDict(cls, data: dict) -> "FilterCondition":
+        """
+        从配置字典还原条件；缺失字段按「不限」处理。
+
+        :param data: 字典
+        :return: 条件对象
+        """
+        condition = cls()
+        if not isinstance(data, dict):
+            return condition
+        condition.kinds = {str(item) for item in data.get("kinds") or []}
+        for key in (
+            "minSizeBytes", "maxSizeBytes", "minWidth", "maxWidth",
+            "minHeight", "maxHeight", "minDurationMs", "maxDurationMs",
+            "minRating",
+        ):
+            value = data.get(key)
+            if isinstance(value, (int, float)):
+                setattr(condition, key, int(value))
+        for key in (
+            "orientation", "createdAfter", "createdBefore",
+            "updatedAfter", "updatedBefore", "favorite",
+        ):
+            value = data.get(key)
+            if isinstance(value, str) and value:
+                setattr(condition, key, value)
+        return condition
+
     def isActive(self) -> bool:
         """
         判断是否存在任何生效条件。

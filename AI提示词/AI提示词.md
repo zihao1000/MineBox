@@ -410,6 +410,10 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | F-38 | 标签管理 | P1 | 导航右键标签可重命名 / 合并到… / 删除；删除仅拆标记不删素材；显示受影响素材数 |
 | F-39 | 批量编辑 | P1 | 素材区多选（Ctrl / Shift / Ctrl+A）后右键「批量编辑…」；可批量改分类、添加或移除标签、设收藏、设评分（含清除）；对话框内显示「将修改 N 条」 |
 | F-40 | 评分与扩展元数据 | P1 | 素材含 `rating`（0–5 星）、`source`（来源）、`author`（作者）字段；预览区点星评分即时落盘（不刷新 `updatedAt`）；**未选中素材（含空库、current 失效）时评分星禁用**，点星不生效也不崩溃——`_currentRating` 与 `_material` 必须在 `__init__` 初始化，不得依赖首次 `showMaterial` 才存在；元信息编辑对话框含评分下拉、来源与作者输入；预览区显示评分星、来源与作者；旧库缺新字段时按默认值兼容加载；评分与来源参与筛选（评分 ≥ N）与关键字检索；排序方式菜单可按评分/名称/取用次数排序，重启后恢复；批量编辑对话框支持批量设置或清除评分 |
+| F-42 | 智能集合 | P1 | 把当前搜索词与高级筛选条件保存为命名集合（`savedSearches` 配置项，`FilterCondition` 可序列化）；导航树「智能集合」分组点一下即还原条件；同名保存覆盖；「视图 → 管理智能集合」可删除 |
+| F-43 | 层级标签 | P1 | 标签以 `/` 分隔形成层级（`MC/物品/工具`），导航树折叠为树；**点父级标签命中整棵子树**（与该文件夹的精确匹配不同），节点计数为子树合计 |
+| F-44 | 审阅模式 | P1 | F2 进入全屏审阅：大图 + RGB 直方图 + 放大镜 + 底部信息条；←/→ 切换、P 选取、X 排除、U 清除、M 开关放大镜、Esc 退出；标记写入 `flag` 并立即落盘。**内存约束**：只保留当前一张图（按屏幕 2 倍缩放加载）、直方图用 256px 分析图计算、放大镜从已加载图裁剪——实测 1600×1200 图增量 18MB |
+| F-45 | 面板管理 | P2 | 「视图 → 面板」子菜单可开关导航区 / 预览区 / 状态栏，另有浏览（全开）、审阅（隐藏导航）、紧凑（只留素材区）三套预设；状态写入 `panels` 配置并重启恢复 |
 | F-41 | 多选预览 | P2 | 选中 ≥2 项时预览区切换为选中集缩略图**网格**：96×96 正方形（等比放大后中心裁剪）、无名称、格子不重叠，最多展示 300 项并标注「仅展示前 300 项」；单选恢复常规预览 |
 | F-40 | 视频自定义封面 | P1 | 预览时菜单「播放 → 将当前画面设为封面」，按当前播放位置取帧生成缩略图；`thumbSource` 置 `custom`，不被自动重建覆盖 |
 | F-41 | 素材替换 | P1 | 用同类型新文件替换素材内容，保留名称/分类/标签/收藏/备注/使用次数；重建缩略图并刷新哈希与尺寸 |
@@ -445,6 +449,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | `tags` | list[str] | 否 | 每项 ≤20 字符，**数量不限**，去重 | 多标签 |
 | `favorite` | bool | 是 | 默认 `false` | 收藏标记 |
 | `rating` | int | 是 | 0–5，默认 0 | 评分；预览区可点星修改，不刷新 `updatedAt` |
+| `flag` | str | 否 | `pick` \| `reject` \| 空 | 审阅标记；审阅模式下 P/X/U 修改，不刷新 `updatedAt` |
 | `source` | str | 否 | ≤200 字符 | 来源：网址、项目名或拍摄地点 |
 | `author` | str | 否 | ≤40 字符 | 作者 / 创作者 |
 | `note` | str | 否 | ≤200 字符 | 用途备注，不参与检索 |
@@ -889,6 +894,8 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | 图标缓存 | 按**像素内存预算**淘汰（`ICON_CACHE_BUDGET_BYTES = 64 MB`，按最大尺寸 ARGB 估算），不按条数——条数反映不了真实占用，大图标下一张 ~190KB、小图标下同张数只 ~30KB |
 | 缩略图刷新 | 批量加载完成后**只对本批行**发 `dataChanged`，不得广播整个缩略图列——视图会把所有可见行重查一遍图标，滚动时白耗 CPU |
 | 大库全选 | 数千项全选**不得同步构建全部预览条目**：多选预览最多 `MULTI_PREVIEW_LIMIT = 300` 项，缩略图由 24ms 定时器分批解码填充；`selectionChanged` 经 100ms 单次定时器节流合并；选中数带 250ms 缓存（`currentChanged` 与 `selectionChanged` 会连着触发） |
+| 图标按需加载 | `setMaterials` **不得**把全部行标记为待生成图标——3000 条库会在启动后台狂解码（用户未必会看）。只有视图请求某行时才入队；实测首屏只生成可视区 ~10 张 |
+| 图标磁盘缓存 | 缓存合成后的小图到 `%LOCALAPPDATA%/素材管理器/iconCache/<库哈希>/`，键含「素材 id + 尺寸 + 主题 + 缩略图 mtime」（替换内容/换封面自动失效）；写入走 30ms 定时器分批（每批 8 张），同步写 3000 张会卡几十秒；上限 200MB，超限按 mtime 淘汰；**缓存目录绝不能放进库根**（库内必须只有素材与索引） |
 | 多选网格尺寸 | 开启 `setUniformItemSizes(True)` 时 Qt 会拿**第一个条目的 sizeHint** 当所有条目尺寸；条目若在图标填入前创建，空图标的 sizeHint 极小，会把后续所有图标压成指甲盖大小并互相重叠。必须给每个条目**显式 `setSizeHint`** 并同时设置 `iconSize` 与 `gridSize` |
 | 选中集查询 | 用 `selectedRows(0)` + 模型 `idsAtRows` 批量取编码，**不得**用 `selectedIndexes()`（表格下返回行×全列索引，多一个数量级）也不得逐条 `getMaterial`（O(n²)） |
 | 实测基线（3011 条素材） | 启动到首屏 ≈1.6s；全选 3011 项 ≈455ms（单帧最大停顿 <170ms）；搜索 / 清空筛选 <20ms；视图切换 <100ms；常驻内存 ≈130MB（图标缓存按预算维持在 3–18MB）。大库操作明显劣于此值时先查是否退回了「同步构建 / 逐条跨语言调用」的写法 |
@@ -1241,6 +1248,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 16. **菜单栏导航区不得用 `setCornerWidget` 塞多个控件**：多个控件（含自定义控件）放进角落区域后窗口一显示就触发 Qt 内部崩溃（退出码 127、无任何输出，与虚函数异常同一表现）。必须用 `setMenuWidget` 把菜单栏与导航区装进同一个水平容器。
 17. **不得重写 `QLineEdit.sizeHint` 来固定宽度**：重写后的输入框与布局 stretch 组合时同样触发退出码 127 的内部崩溃。在 `QHBoxLayout` 中 `setFixedWidth` 会被完全尊重。
 18. **网格缩略图必须等比绘制**：`QIcon.paint(rect)` 会把位图非等比拉伸到目标区域，4:3 缩略图会被压扁。用 `icon.actualSize()` 求等比尺寸后 `drawPixmap` 居中。
+20. **延迟任务必须绑定到会被销毁的对象上**：`QTimer.singleShot(ms, self.method)` 在窗口关闭后仍会触发，访问已释放的 C++ 对象会直接 abort（退出码 127）。延迟动作一律用 `QTimer(self)` 成员（parent 随对象销毁），不要用静态 `singleShot` 绑窗口方法。
 19. **跨模块调用必须过契约测试**：主窗口对 `previewPanel` / `materialModel` / `navTree` / `repository` 的方法调用，若目标方法不存在，只会在用户点到对应菜单时才 AttributeError——而槽内异常会直接 abort 进程（无提示、无 traceback）。新增或重命名协作模块方法后必须跑 `tests/api_contract_test.py`（AST 静态核对全部 `self._xxx.method` 调用）；该测试已抓到过 `PreviewPanel.stopPlayback` 缺失导致的崩溃级 bug。
 
 ---
