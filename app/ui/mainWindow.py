@@ -15,10 +15,9 @@ import time
 from pathlib import Path
 
 from PyQt5.QtCore import QByteArray, QEvent, QModelIndex, QProcess, QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import QDesktopServices, QFont, QPixmap
+from PyQt5.QtGui import QColor, QDesktopServices, QFont, QKeySequence, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
-    QDockWidget,
     QApplication,
     QDockWidget,
     QFileDialog,
@@ -33,6 +32,7 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QProgressDialog,
     QPushButton,
+    QShortcut,
     QSplitter,
     QStackedWidget,
     QStyle,
@@ -84,6 +84,7 @@ from app.ui.previewPanel import PreviewPanel
 if TYPE_CHECKING:  # 仅用于 `_readVideoFrame` 的返回标注
     from PyQt5.QtGui import QImage
 from app.ui.reviewWindow import ReviewWindow
+from app.ui.saveWorker import SaveWorker
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,15 @@ class MainWindow(QMainWindow):
         self._sortKey = str(config.get("sortKey", "updated"))
         self._searchText = ""
         self._condition = FilterCondition()
+        self._recentLibraries: list[str] = [
+            str(item) for item in (config.get("recentLibraries") or [])
+            if isinstance(item, str) and item
+        ]
+        self._tagColors: dict[str, str] = {
+            str(key): str(value)
+            for key, value in (config.get("tagColors") or {}).items()
+            if isinstance(key, str) and isinstance(value, str)
+        }
         self._savedSearches: list[dict] = [
             entry for entry in (config.get("savedSearches") or [])
             if isinstance(entry, dict) and entry.get("name")
@@ -130,6 +140,7 @@ class MainWindow(QMainWindow):
         self._progressDialog: QProgressDialog | None = None
         self._missingWorker: MissingCheckWorker | None = None
         self._reviewWindow: ReviewWindow | None = None
+        self._saver: SaveWorker | None = None
         self._closeAfterImport = False
         self._selCountCache: int | None = None
         self._selCountAt = 0.0
@@ -151,6 +162,12 @@ class MainWindow(QMainWindow):
         self._searchDebounce.timeout.connect(self._applyFilter)
 
         # 配置延迟落盘
+        # 落盘防抖：连续评分/收藏时合并成一次写盘（大库写盘会占满磁盘 IO）
+        self._storageSaveTimer = QTimer(self)
+        self._storageSaveTimer.setSingleShot(True)
+        self._storageSaveTimer.setInterval(1200)
+        self._storageSaveTimer.timeout.connect(self._saveNow)
+
         self._configSaveTimer = QTimer(self)
         self._configSaveTimer.setSingleShot(True)
         self._configSaveTimer.setInterval(CONFIG_SAVE_DELAY_MS)
@@ -161,6 +178,8 @@ class MainWindow(QMainWindow):
         self._buildUi()
         self._connectActions()
         self._restoreWindowState()
+        self._rememberLibrary(self._repository.getLibraryRoot())
+        self._rebuildRecentLibrariesMenu()
 
     # ------------------------------------------------------------------ 构建
 
@@ -191,6 +210,7 @@ class MainWindow(QMainWindow):
         self._nav.filesDropped.connect(self._onFilesDropped)
         self._nav.folderDropped.connect(self._onFolderDropped)
         self._nav.dropTargetChanged.connect(self._onDropTargetChanged)
+        self._nav.tagColorRequested.connect(self._onTagColorRequested)
 
         self._gridView = self._buildGridView()
         self._gridView.viewport().installEventFilter(self)
@@ -512,10 +532,43 @@ class MainWindow(QMainWindow):
         if actions.aboutApp is not None:
             actions.aboutApp.triggered.connect(self._onAbout)
 
+        self._registerRatingShortcuts()
         self._syncViewActions()
         self._syncSortActions()
         self._styleSplitter()
         self._syncThemeActions()
+
+    def _registerRatingShortcuts(self) -> None:
+        """
+        注册 `Ctrl+0`–`Ctrl+5` 批量评分快捷键。
+
+        用 QShortcut 而非菜单 QAction：挑图时高频使用，但不值得占用
+        「编辑」菜单空间；同时避开已有的 `Ctrl+Shift+数字`（切换视图）。
+        """
+        for rating in range(0, 6):
+            shortcut = QShortcut(QKeySequence(f"Ctrl+{rating}"), self)
+            shortcut.activated.connect(
+                lambda value=rating: self._onRateShortcut(value)
+            )
+
+    def _onRateShortcut(self, rating: int) -> None:
+        """
+        给选中素材批量打分。
+
+        :param rating: 0–5，0 表示清除评分
+        """
+        ids = self._getSelectedIds()
+        if not ids:
+            return
+        changed = self._repository.setMaterialsRating(ids, rating)
+        self._scheduleStorageSave()
+        # 只发数据变更信号：重建整表会清掉多选，连续评分就只作用第一项
+        self._model.refreshAllRows()
+        self._updateStatus()
+        label = f"{rating} 星" if rating else "清除了评分"
+        self.statusBar().showMessage(
+            f"已设置 {changed} 项：{label}", styles.STATUS_MESSAGE_MS
+        )
 
     # ------------------------------------------------------------------ 状态恢复
 
@@ -632,6 +685,7 @@ class MainWindow(QMainWindow):
                 self._repository.getTagCounts(),
                 self._theme,
                 self._savedSearches,
+                self._tagColors,
             )
             self._nav.selectContext(self._buildNavContext())
         finally:
@@ -792,6 +846,30 @@ class MainWindow(QMainWindow):
         self._nav.selectContext(self._buildNavContext())
         self._syncViewActions()
         self._applyFilter()
+
+    def _onTagColorRequested(self, tagPath: str) -> None:
+        """
+        为标签设置颜色（右键菜单入口）。
+
+        :param tagPath: 完整标签路径
+        """
+        current = QColor(self._tagColors.get(tagPath, "")) if self._tagColors.get(tagPath) else QColor()
+        color = QColorDialog.getColor(
+            current, self, f"为「{tagPath}」选择颜色"
+        )
+        if not color.isValid():
+            return
+        self._tagColors[tagPath] = color.name()
+        self._persistTagColors()
+        self._refreshAll()
+        self.statusBar().showMessage(
+            f"已设置标签「{tagPath}」的颜色", styles.STATUS_MESSAGE_MS
+        )
+
+    def _persistTagColors(self) -> None:
+        """把标签颜色写入配置并立即落盘。"""
+        self._config["tagColors"] = dict(self._tagColors)
+        self._saveConfigNow()
 
     def _onSaveSearch(self) -> None:
         """把当前搜索词与高级筛选条件保存为智能集合。"""
@@ -1732,9 +1810,84 @@ class MainWindow(QMainWindow):
             QMessageBox.No,
         )
         self._config["libraryRoot"] = str(newRoot)
+        self._rememberLibrary(newRoot)
         self._saveConfigNow()
         if answer == QMessageBox.Yes:
-            self.close()
+            self._switchLibrary(newRoot)
+
+    def _rememberLibrary(self, root: Path) -> None:
+        """
+        把素材库路径登记进「最近素材库」（去重、最新的排最前、最多 8 个）。
+
+        :param root: 库根目录
+        """
+        text = str(root)
+        self._recentLibraries = [text] + [
+            item for item in self._recentLibraries if item != text
+        ]
+        self._recentLibraries = self._recentLibraries[:8]
+        self._config["recentLibraries"] = list(self._recentLibraries)
+
+    def _rebuildRecentLibrariesMenu(self) -> None:
+        """按最近库列表重建「文件 → 最近素材库」子菜单。"""
+        menu = self._actions.recentLibrariesMenu
+        menu.clear()
+        current = str(self._repository.getLibraryRoot())
+        if not self._recentLibraries:
+            action = menu.addAction("（暂无记录）")
+            action.setEnabled(False)
+            return
+        for path in self._recentLibraries:
+            action = menu.addAction(path)
+            action.setCheckable(True)
+            action.setChecked(path == current)
+            action.triggered.connect(
+                lambda _checked=False, target=path: self._switchLibrary(Path(target))
+            )
+
+    def _switchLibrary(self, root: Path) -> None:
+        """
+        切换到另一个素材库（立即生效，无需重启）。
+
+        :param root: 目标库根目录
+        """
+        if root == self._repository.getLibraryRoot():
+            return
+        if not root.exists():
+            QMessageBox.warning(
+                self, "素材库不可用", f"目录不存在或无法访问：\n{root}"
+            )
+            return
+        from app.storage.libraryStore import LibraryStore
+
+        self._storageSaveTimer.stop()
+        self._saveNow()
+        self._flushSaves()
+        store = LibraryStore(root)
+        store.ensureRoot()
+        repository = MaterialRepository(store)
+        repository.setBackupCount(
+            int(self._config.get("backupCount", appConfig.MAX_BACKUP_COUNT))
+        )
+        self._repository = repository
+        self._model.setLibraryRoot(root)
+        self._preview.setLibraryRoot(root)
+        self._currentMaterialId = None
+        self._viewMode = (VIEW_ALL, None)
+        self._searchText = ""
+        self._explorerBar.getSearchBox().clear()
+        self._condition = FilterCondition()
+        self._config["libraryRoot"] = str(root)
+        self._config["lastView"] = {"type": VIEW_ALL, "payload": None}
+        self._rememberLibrary(root)
+        try:
+            self.loadLibrary()
+        except LibraryError as error:
+            QMessageBox.critical(self, "无法打开素材库", str(error))
+            return
+        self._rebuildRecentLibrariesMenu()
+        self._saveConfigNow()
+        self.statusBar().showMessage(f"已切换到素材库：{root}", styles.STATUS_MESSAGE_MS * 2)
 
     def _onOpenLibraryFolder(self) -> None:
         """菜单「打开素材库目录」。"""
@@ -2367,6 +2520,7 @@ class MainWindow(QMainWindow):
             self._repository.getTagCounts(),
             themeName,
             self._savedSearches,
+            self._tagColors,
         )
         if persist:
             self._config["theme"] = themeName
@@ -2518,15 +2672,60 @@ class MainWindow(QMainWindow):
         """标记待保存并尽快落盘（导入/删除等结构变更走 _saveNow）。"""
         self._repository.markDirty()
 
+    def _scheduleStorageSave(self) -> None:
+        """把落盘推迟 1.2 秒（连续小改动合并成一次写盘）。"""
+        self._repository.markDirty()
+        self._storageSaveTimer.start()
+
     def _saveNow(self) -> None:
-        """立即把内存改动落盘。"""
+        """
+        把内存改动写入磁盘（快照在主线程，写盘在后台线程）。
+
+        大库写盘含备份复制与 `fsync`，在 Windows 上可达数秒；放在主线程会
+        让每次改评分、拖分类都卡住界面，因此只在此处生成快照，实际写入
+        交给 `SaveWorker`。
+        """
         if not self._repository.isDirty():
             return
+        store = self._repository.getStore()
+        if store is None:
+            return
         try:
-            self._repository.save()
-        except (LibraryError, OSError) as error:
-            logger.error("素材库写入失败：%s", error)
+            payload = store.buildPayload(self._repository.getData())
+        except (LibraryError, OSError, AttributeError) as error:
+            logger.error("生成库快照失败：%s", error)
             QMessageBox.critical(self, "保存失败", f"素材库写入失败：\n{error}")
+            return
+        self._repository.markSaved()
+        if self._saver is None:
+            self._saver = SaveWorker(store, self)
+            self._saver.saved.connect(self._onSaveFinished)
+        self._saver.request(payload)
+
+    def _onSaveFinished(self, success: bool, message: str) -> None:
+        """
+        后台写盘结果回调。
+
+        :param success: 是否成功
+        :param message: 失败原因
+        """
+        if success:
+            return
+        logger.error("素材库写入失败：%s", message)
+        self.statusBar().showMessage(
+            f"素材库写入失败：{message}", styles.STATUS_MESSAGE_MS * 3
+        )
+
+    def _flushSaves(self, timeoutMs: int = 8000) -> None:
+        """
+        等待后台保存完成（关闭窗口 / 切换素材库前调用）。
+
+        :param timeoutMs: 最长等待毫秒数
+        """
+        if self._saver is None:
+            return
+        self._saver.flushAndWait(timeoutMs)
+        self._saver = None
 
     def _scheduleConfigSave(self) -> None:
         """延迟保存界面配置，避免频繁写盘。"""
@@ -2573,6 +2772,7 @@ class MainWindow(QMainWindow):
         self._missingWorker = None
 
         self._saveNow()
+        self._flushSaves()
         self._rememberWindowState()
         super().closeEvent(event)
 

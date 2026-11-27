@@ -265,6 +265,21 @@ class MaterialModel(QAbstractTableModel):
         total = len(materials)
         return [materials[row].id for row in rows if 0 <= row < total]
 
+    def refreshAllRows(self) -> None:
+        """
+        只通知视图重取数据，不重建模型、不改变顺序、不清空选择。
+
+        批量改评分/收藏这类操作若走 `setMaterials` 重建，会让整表重置、
+        多选丢失——连续按 `Ctrl+数字` 时第二次就只作用于第一项了。
+
+        """
+        if not self._materials:
+            return
+        self.dataChanged.emit(
+            self.index(0, 0),
+            self.index(len(self._materials) - 1, COLUMN_RATING),
+        )
+
     def refreshMissingRows(self) -> None:
         """丢失标记变化后刷新可见文本（不重建模型）。"""
         if not self._materials:

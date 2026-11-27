@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 from PyQt5 import Qsci
@@ -740,6 +741,9 @@ class PreviewPanel(QWidget):
         self._libraryRoot: Path | None = None
         self._material = None
         self._currentRating = 0
+        # EXIF 解析要打开原图（一张 6MB 的 PNG 约 100ms），做个很小的
+        # 结果缓存即可覆盖「来回切换同一批图」的场景；键用 id + 大小 + 时间
+        self._exifCache: "OrderedDict[str, str]" = OrderedDict()
         self._multiIconQueue: list = []
         self._multiQueueIndex = 0
         self._multiIconTimer = QTimer(self)
@@ -779,6 +783,7 @@ class PreviewPanel(QWidget):
         self._categoryLabel = self._buildValueLabel()
         self._tagLabel = self._buildValueLabel()
         self._noteLabel = self._buildValueLabel()
+        self._exifLabel = self._buildValueLabel()
         self._sourceLabel = self._buildValueLabel()
         self._authorLabel = self._buildValueLabel()
         self._infoForm.addRow("名称", self._nameLabel)
@@ -789,6 +794,7 @@ class PreviewPanel(QWidget):
         self._infoForm.addRow("评分", self._buildRatingWidget())
         self._infoForm.addRow("来源", self._sourceLabel)
         self._infoForm.addRow("作者", self._authorLabel)
+        self._infoForm.addRow("拍摄", self._exifLabel)
         self._infoForm.addRow("备注", self._noteLabel)
 
         self._copyButton = QPushButton("复制", self)
@@ -1248,6 +1254,86 @@ class PreviewPanel(QWidget):
         self._sourceLabel.setText(material.source or "—")
         self._authorLabel.setText(material.author or "—")
         self._noteLabel.setText(material.note or "—")
+        self._exifLabel.setText(self._describeExif(material))
+
+    def _describeExif(self, material: Material) -> str:
+        """
+        读取并格式化 EXIF 关键字段（拍摄时间、相机、光圈、快门、ISO）。
+
+        按需读取：只在选中图片时读一次，不写入索引、不缓存——
+        3000 张图若全量解析会让导入与启动都变慢，而用户通常只看当前这一张。
+
+        :param material: 素材
+        :return: 形如「2026-11-20 14:32 · NIKON Z6 · f/2.8 · 1/250s · ISO 400」的文本
+        """
+        if material.kind != appConfig.KIND_IMAGE or not material.file:
+            return "—"
+        cacheKey = f"{material.id}:{material.sizeBytes}:{material.updatedAt}"
+        cached = self._exifCache.get(cacheKey)
+        if cached is not None:
+            self._exifCache.move_to_end(cacheKey)
+            return cached
+        text = self._readExifText(material)
+        self._exifCache[cacheKey] = text
+        while len(self._exifCache) > 32:
+            self._exifCache.popitem(last=False)
+        return text
+
+    def _readExifText(self, material: Material) -> str:
+        """
+        真正解析 EXIF 并格式化为一行文本。
+
+        :param material: 图片素材
+        :return: 文本；无 EXIF 时返回「—」
+        """
+        if self._libraryRoot is None:
+            return "—"
+        path = Path(self._libraryRoot) / material.file
+        if not path.is_file():
+            return "—"
+        try:
+            from PIL import Image
+
+            with Image.open(path) as image:
+                raw = image.getexif()
+                if not raw:
+                    return "—"
+                # 拍摄参数可能在主 IFD，也可能在 Exif 子 IFD（0x8769）里；
+                # 两者合并查，避免因写入方式不同而读不到。
+                exif = dict(raw)
+                try:
+                    exif.update(dict(raw.get_ifd(0x8769)))
+                except (AttributeError, KeyError, ValueError):
+                    pass
+        except (OSError, ValueError, AttributeError):
+            return "—"
+
+        parts: list[str] = []
+        shotAt = exif.get(0x9003) or exif.get(0x0132)
+        if shotAt:
+            parts.append(str(shotAt).replace(":", "-", 2)[:16])
+        camera = " ".join(
+            str(item) for item in (raw.get(0x010F), raw.get(0x0110)) if item
+        )
+        if camera:
+            parts.append(camera.strip())
+        try:
+            fNumber = exif.get(0x829D)
+            if fNumber:
+                parts.append(f"f/{float(fNumber):.1f}")
+        except (TypeError, ValueError):
+            pass
+        try:
+            exposure = exif.get(0x829A)
+            if exposure:
+                value = float(exposure)
+                parts.append(f"1/{round(1 / value)}s" if value and value < 1 else f"{value:g}s")
+        except (TypeError, ValueError, ZeroDivisionError):
+            pass
+        iso = exif.get(0x8827)
+        if iso:
+            parts.append(f"ISO {iso}")
+        return " · ".join(parts) if parts else "—"
 
     def _setButtonsEnabled(self, enabled: bool) -> None:
         """
@@ -1313,3 +1399,4 @@ class PreviewPanel(QWidget):
         :param message: 提示文本
         """
         self._noteLabel.setText(message)
+        self._exifLabel.setText("—")

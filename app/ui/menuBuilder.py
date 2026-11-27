@@ -40,6 +40,7 @@ class MenuActions:
     exportLibrary: QAction
     exportMirror: QAction
     changeLibraryRoot: QAction
+    recentLibrariesMenu: QMenu
     openLibraryFolder: QAction
     checkIntegrity: QAction
     quitApp: QAction
@@ -116,6 +117,7 @@ class MenuBuilder:
             exportLibrary=self._action("导出素材库…", "Ctrl+E"),
             exportMirror=self._action("镜像导出…", "Ctrl+Shift+E"),
             changeLibraryRoot=self._action("更改素材库位置…"),
+            recentLibrariesMenu=self._buildRecentLibrariesMenu(),
             openLibraryFolder=self._action("打开素材库目录"),
             checkIntegrity=self._action("检查库完整性…"),
             quitApp=self._action("退出", "Ctrl+Q"),
@@ -183,6 +185,7 @@ class MenuBuilder:
         menu.addAction(actions.exportLibrary)
         menu.addAction(actions.exportMirror)
         menu.addSeparator()
+        menu.addMenu(actions.recentLibrariesMenu)
         menu.addAction(actions.changeLibraryRoot)
         menu.addAction(actions.openLibraryFolder)
         menu.addAction(actions.checkIntegrity)
@@ -277,6 +280,9 @@ class MenuBuilder:
             ("name", "名称"),
             ("rating", "评分"),
             ("usage", "取用次数"),
+            ("size", "文件大小"),
+            ("dimension", "图片尺寸"),
+            ("duration", "时长"),
         ]
         for sortKey, label in sortLabels:
             action = self._action(label)
@@ -381,6 +387,16 @@ class MenuBuilder:
         menu = menuBar.addMenu("帮助(H)")
         menu.addAction(actions.shortcutList)
         menu.addAction(actions.aboutApp)
+
+    def _buildRecentLibrariesMenu(self) -> QMenu:
+        """
+        创建「最近素材库」子菜单（条目由主窗口按配置动态填充）。
+
+        :return: 空子菜单
+        """
+        menu = QMenu("最近素材库", self._window)
+        menu.setObjectName("recentLibrariesMenu")
+        return menu
 
     def _action(
         self, text: str, shortcut: str | None = None, checkable: bool = False

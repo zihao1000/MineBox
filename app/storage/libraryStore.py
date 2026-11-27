@@ -194,15 +194,41 @@ class LibraryStore:
         :raises LibrarySourceError: 目录不可写
         :raises OSError: 替换正式文件连续失败
         """
-        self.ensureRoot()
-        self._backupBeforeWrite()
+        self.writeSnapshot(self.buildPayload(data))
 
-        payload = {
+    def buildPayload(self, data: LibraryData) -> dict:
+        """
+        把库数据转成可直接序列化的纯字典快照。
+
+        在**主线程**完成：`toDict()` 依赖素材对象，之后写盘可交给后台线程，
+        不再改动任何内存对象。
+
+        :param data: 库数据
+        :return: 可交给 `writeSnapshot` 的字典
+        """
+        return {
             "schemaVersion": appConfig.SCHEMA_VERSION,
             "libraryId": data.libraryId,
             "folders": [list(path) for path in data.folders],
             "materials": [material.toDict() for material in data.materials],
         }
+
+    def writeSnapshot(self, payload: dict) -> None:
+        """
+        把字典快照写入库文件（可在后台线程执行）。
+
+        写入顺序为：备份现有文件 → 写临时文件并落盘 → 替换正式文件 → 轮转备份。
+
+        大库下 `fsync` 会被杀软扫描拖到数秒，因此调用方通常把它放到工作线程，
+        避免阻塞界面。
+
+        :param payload: `buildPayload` 生成的快照
+        :raises LibrarySourceError: 目录不可写
+        :raises OSError: 替换正式文件连续失败
+        """
+        self.ensureRoot()
+        self._backupBeforeWrite()
+
         text = json.dumps(payload, ensure_ascii=False, indent=2)
 
         path = self.getLibraryPath()

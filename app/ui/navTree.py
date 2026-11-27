@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 
 from PyQt5.QtCore import QMimeData, QPoint, Qt, pyqtSignal
-from PyQt5.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
+from PyQt5.QtGui import QBrush, QColor
+from PyQt5.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
 
 import app.config as appConfig
 from app.models.folderNode import FolderNode
@@ -38,6 +39,7 @@ class NavTree(QTreeWidget):
     filesDropped = pyqtSignal(list, list)
     folderDropped = pyqtSignal(list, list)
     dropTargetChanged = pyqtSignal(str)
+    tagColorRequested = pyqtSignal(str)
 
     def __init__(self, parent=None) -> None:
         """
@@ -58,6 +60,8 @@ class NavTree(QTreeWidget):
         self._suppressSignals = False
         self._lastExclusiveItem: QTreeWidgetItem | None = None
         self.itemClicked.connect(self._onItemClicked)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._onContextMenuRequested)
 
     def setData(
         self,
@@ -66,6 +70,7 @@ class NavTree(QTreeWidget):
         tagCounts: list[tuple[str, int]],
         themeName: str,
         savedSearches: list[dict] | None = None,
+        tagColors: dict[str, str] | None = None,
     ) -> None:
         """
         重建整棵树并尽量保持原有选中项与勾选状态。
@@ -75,6 +80,7 @@ class NavTree(QTreeWidget):
         :param tagCounts: (标签, 数量) 列表
         :param themeName: 当前主题设置值
         :param savedSearches: 智能集合列表（每项含 name 与条件字典）
+        :param tagColors: 标签颜色映射（`标签路径 -> #RRGGBB`）
         """
         previousContext = self.getCurrentContext()
 
@@ -122,7 +128,7 @@ class NavTree(QTreeWidget):
             if tagCounts:
                 tagHeader = self._createHeader("标签")
                 self.addTopLevelItem(tagHeader)
-                for item in self._buildTagItems(tagCounts):
+                for item in self._buildTagItems(tagCounts, tagColors or {}):
                     tagHeader.addChild(item)
                 tagHeader.setExpanded(True)
         finally:
@@ -130,7 +136,9 @@ class NavTree(QTreeWidget):
 
         self._restoreSelection(previousContext)
 
-    def _buildTagItems(self, tagCounts: list[tuple[str, int]]) -> list[QTreeWidgetItem]:
+    def _buildTagItems(
+        self, tagCounts: list[tuple[str, int]], tagColors: dict[str, str]
+    ) -> list[QTreeWidgetItem]:
         """
         把扁平标签列表按 `/` 分层构建成树。
 
@@ -139,6 +147,7 @@ class NavTree(QTreeWidget):
         子树（与文件夹的精确匹配不同，标签天然是"包含关系"）。
 
         :param tagCounts: (标签, 数量) 列表
+        :param tagColors: 标签颜色映射（键为完整标签路径）
         :return: 顶层条目列表
         """
         roots: dict[str, dict] = {}
@@ -188,8 +197,11 @@ class NavTree(QTreeWidget):
             label = f"{'#' if depth == 0 else ''}{node['name']}（{count}）"
             item = QTreeWidgetItem([label])
             item.setData(0, ROLE_CONTEXT, {"type": VIEW_TAG, "payload": prefix})
-            item.setToolTip(0, f"显示带「{prefix}」或其子级标签的素材")
+            item.setToolTip(0, f"显示带「{prefix}」或其子级标签的素材\n右键可设置颜色")
             item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+            color = tagColors.get(prefix)
+            if color:
+                item.setForeground(0, QBrush(QColor(color)))
             for child in sorted(node["children"].values(), key=lambda n: (-n.get("total", 0), n["name"])):
                 item.addChild(build(child, depth + 1))
             return item
@@ -254,6 +266,26 @@ class NavTree(QTreeWidget):
         for child in node.getSortedChildren():
             item.addChild(self._buildFolderItem(child))
         return item
+
+    def _onContextMenuRequested(self, position) -> None:
+        """
+        右键菜单：标签节点可设置颜色。
+
+        :param position: 右键位置
+        """
+        item = self.itemAt(position)
+        if item is None:
+            return
+        context = item.data(0, ROLE_CONTEXT)
+        if not isinstance(context, dict) or context.get("type") != VIEW_TAG:
+            return
+        menu = QMenu(self)
+        prefix = str(context.get("payload") or "")
+        menu.addAction(
+            "设置标签颜色…",
+            lambda: self.tagColorRequested.emit(prefix),
+        )
+        menu.exec_(self.viewport().mapToGlobal(position))
 
     def getCurrentContext(self) -> dict | None:
         """
