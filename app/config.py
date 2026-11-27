@@ -17,10 +17,7 @@ APP_VERSION = "1.0"          # V：标准版本号
 APP_VERSION_DATE = "26.0"    # D：时间版本号
 APP_VERSION_UPDATE = 1       # C：第几次更新
 APP_EDITION = "Basic"        # E：版本类型
-APP_VERSION_TEXT = (
-    f"V {APP_VERSION}  D {APP_VERSION_DATE}  "
-    f"C {APP_VERSION_UPDATE}  E {APP_EDITION}"
-)
+APP_VERSION_TEXT = f"V {APP_VERSION}"
 
 SCHEMA_VERSION = 1
 LIBRARY_FILENAME = "library.json"

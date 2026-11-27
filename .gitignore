@@ -4,3 +4,7 @@ data/
 *.log
 build/
 dist/
+
+# IDE
+.idea/
+.vscode/
