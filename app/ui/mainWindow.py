@@ -19,6 +19,7 @@ from PyQt5.QtGui import QColor, QDesktopServices, QFont, QKeySequence, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QColorDialog,
     QDockWidget,
     QFileDialog,
     QHBoxLayout,
