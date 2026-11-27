@@ -12,14 +12,14 @@ from pathlib import Path
 
 APP_NAME = "素材管理器"
 
-# 版本标识：V=主版本、D=数据/日期版本、C=兼容性版本、E=版本类型
-APP_VERSION = "1.0"
-APP_VERSION_DATA = "26.0"
-APP_VERSION_COMPAT = 1
-APP_EDITION = "Basic"
+# 版本标识：V=标准版本号、D=时间版本号、C=第几次更新、E=版本类型
+APP_VERSION = "1.0"          # V：标准版本号
+APP_VERSION_DATE = "26.0"    # D：时间版本号
+APP_VERSION_UPDATE = 1       # C：第几次更新
+APP_EDITION = "Basic"        # E：版本类型
 APP_VERSION_TEXT = (
-    f"V {APP_VERSION}  D {APP_VERSION_DATA}  "
-    f"C {APP_VERSION_COMPAT}  E {APP_EDITION}"
+    f"V {APP_VERSION}  D {APP_VERSION_DATE}  "
+    f"C {APP_VERSION_UPDATE}  E {APP_EDITION}"
 )
 
 SCHEMA_VERSION = 1

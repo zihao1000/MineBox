@@ -1,8 +1,8 @@
 # 素材管理器 · AI 开发提示词
 
 > **版本标识：V 1.0  D 26.0  C 1  E Basic**
-> 字段含义：`V` 主版本（`appConfig.APP_VERSION`）／`D` 数据版本（`APP_VERSION_DATA`）／
-> `C` 兼容性版本（`APP_VERSION_COMPAT`，与 `SCHEMA_VERSION` 对应）／`E` 版本类型（`APP_EDITION`）。
+> 字段含义：`V` 标准版本号（`appConfig.APP_VERSION`）／`D` 时间版本号（`APP_VERSION_DATE`）／
+> `C` 第几次更新（`APP_VERSION_UPDATE`）／`E` 版本类型（`APP_EDITION`）。
 > 统一由 `appConfig.APP_VERSION_TEXT` 生成，窗口标题与「关于」对话框必须使用该常量，
 > 不得在各处硬编码版本串。
 
