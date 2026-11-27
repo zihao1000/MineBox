@@ -54,6 +54,8 @@ class Material:
     favorite: bool = False
     rating: int = 0
     flag: str = ""
+    # 图片签名（8×8 RGB 十六进制）；空表示尚未计算
+    signature: str = ""
     source: str = ""
     author: str = ""
     note: str = ""
@@ -146,6 +148,7 @@ class Material:
             "favorite": self.favorite,
             "rating": self.rating,
             "flag": self.flag,
+            "signature": self.signature,
             "source": self.source,
             "author": self.author,
             "note": self.note,
@@ -210,6 +213,7 @@ class Material:
             favorite=bool(data.get("favorite", False)),
             rating=max(0, min(5, int(data.get("rating") or 0))),
             flag=str(data.get("flag") or ""),
+            signature=str(data.get("signature") or ""),
             source=str(data.get("source") or ""),
             author=str(data.get("author") or ""),
             note=str(data.get("note") or ""),

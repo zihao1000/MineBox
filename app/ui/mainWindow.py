@@ -85,7 +85,9 @@ from app.ui.previewPanel import PreviewPanel
 if TYPE_CHECKING:  # 仅用于 `_readVideoFrame` 的返回标注
     from PyQt5.QtGui import QImage
 from app.ui.reviewWindow import ReviewWindow
+from app.ui.hashWorker import HashWorker
 from app.ui.saveWorker import SaveWorker
+from app.ui.similarDialog import SimilarDialog
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +144,7 @@ class MainWindow(QMainWindow):
         self._missingWorker: MissingCheckWorker | None = None
         self._reviewWindow: ReviewWindow | None = None
         self._saver: SaveWorker | None = None
+        self._hashWorker: HashWorker | None = None
         self._closeAfterImport = False
         self._selCountCache: int | None = None
         self._selCountAt = 0.0
@@ -464,6 +467,7 @@ class MainWindow(QMainWindow):
         actions.changeLibraryRoot.triggered.connect(self._onChangeLibraryRoot)
         actions.openLibraryFolder.triggered.connect(self._onOpenLibraryFolder)
         actions.checkIntegrity.triggered.connect(self._onCheckIntegrity)
+        actions.findSimilar.triggered.connect(self._onFindSimilar)
         actions.quitApp.triggered.connect(self.close)
 
         actions.save.triggered.connect(self._saveNow)
@@ -665,6 +669,7 @@ class MainWindow(QMainWindow):
         # 缺失检查放到后台线程：3000+ 条逐个 stat 会让刷新卡住数秒
         self._refreshAll()
         self._startMissingCheck()
+        self._startHashFill()
 
     def _startMissingCheck(self) -> None:
         """启动后台缺失检查（幂等：先中断上一个）。"""
@@ -1914,6 +1919,97 @@ class MainWindow(QMainWindow):
     def _onOpenLibraryFolder(self) -> None:
         """菜单「打开素材库目录」。"""
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._repository.getLibraryRoot())))
+
+    def _startHashFill(self) -> None:
+        """为缺感知哈希的图片素材后台补齐（首次约 40 秒/3000 张）。"""
+        if self._hashWorker is not None and self._hashWorker.isRunning():
+            return
+        entries = self._repository.getMaterialsMissingSignature()
+        if not entries:
+            return
+        worker = HashWorker(self._repository.getLibraryRoot(), entries, self)
+        worker.finishedWithHashes.connect(self._onHashesFilled)
+        worker.finished.connect(worker.deleteLater)
+        self._hashWorker = worker
+        worker.start()
+
+    def _onHashesFilled(self, hashes: dict) -> None:
+        """
+        写入后台算好的哈希并落盘。
+
+        :param hashes: `{素材编码: 哈希}`
+        """
+        self._hashWorker = None
+        changed = self._repository.setSignatures(hashes)
+        if changed:
+            self._scheduleStorageSave()
+
+    def _onFindSimilar(self) -> None:
+        """查找相似素材（先确保哈希已补齐）。"""
+        pending = self._repository.getMaterialsMissingSignature()
+        if pending:
+            answer = QMessageBox.question(
+                self,
+                "查找相似素材",
+                f"还有 {len(pending)} 张图片未计算签名（约需 "
+                f"{max(1, len(pending) * 13 // 1000)} 秒）。现在开始计算吗？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            worker = HashWorker(self._repository.getLibraryRoot(), pending, self)
+            worker.finishedWithHashes.connect(self._onHashesFilled)
+            worker.finished.connect(worker.deleteLater)
+            self._hashWorker = worker
+            worker.start()
+            QMessageBox.information(
+                self, "正在计算", "图片签名正在后台计算，完成后请再执行一次「查找相似素材」。"
+            )
+            return
+
+        threshold = float(self._config.get("similarThreshold", 1.0))
+        groups = self._repository.findSimilarGroups(threshold)
+        if not groups:
+            QMessageBox.information(
+                self,
+                "查找相似素材",
+                f"按当前阈值（{threshold:.1f}）没有发现重复图片。\n"
+                "可以在对话框中调大阈值后重新查找。",
+            )
+            return
+
+        def recompute(value: float) -> list:
+            self._config["similarThreshold"] = float(value)
+            self._scheduleConfigSave()
+            return self._repository.findSimilarGroups(value)
+
+        dialog = SimilarDialog(
+            groups,
+            self._repository.getLibraryRoot(),
+            self._theme,
+            self,
+            recompute=recompute,
+            threshold=threshold,
+        )
+        if dialog.exec_() != SimilarDialog.Accepted:
+            return
+        ids = dialog.getSelectedIds()
+        if not ids:
+            return
+        answer = QMessageBox.question(
+            self,
+            "删除相似素材",
+            f"将删除 {len(ids)} 条素材，并同时删除库内文件（原始文件不受影响）。继续吗？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        removed = self._repository.deleteMaterials(ids)
+        self._saveNow()
+        self._refreshAll()
+        self.statusBar().showMessage(f"已删除 {removed} 条相似素材", styles.STATUS_MESSAGE_MS)
 
     def _onCheckIntegrity(self) -> None:
         """菜单「检查库完整性」。"""

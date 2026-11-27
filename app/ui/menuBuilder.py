@@ -43,6 +43,7 @@ class MenuActions:
     recentLibrariesMenu: QMenu
     openLibraryFolder: QAction
     checkIntegrity: QAction
+    findSimilar: QAction
     quitApp: QAction
 
     save: QAction
@@ -120,6 +121,7 @@ class MenuBuilder:
             recentLibrariesMenu=self._buildRecentLibrariesMenu(),
             openLibraryFolder=self._action("打开素材库目录"),
             checkIntegrity=self._action("检查库完整性…"),
+            findSimilar=self._action("查找相似素材…", "Ctrl+Shift+D"),
             quitApp=self._action("退出", "Ctrl+Q"),
             save=self._action("保存", "Ctrl+S"),
             copyMaterial=self._action("复制", "Ctrl+C"),
@@ -189,6 +191,7 @@ class MenuBuilder:
         menu.addAction(actions.changeLibraryRoot)
         menu.addAction(actions.openLibraryFolder)
         menu.addAction(actions.checkIntegrity)
+        menu.addAction(actions.findSimilar)
         menu.addSeparator()
         menu.addAction(actions.quitApp)
 

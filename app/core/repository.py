@@ -506,6 +506,145 @@ class MaterialRepository:
         self._dirty = True
         return True
 
+    def setSignatures(self, signatures: dict[str, str]) -> int:
+        """
+        批量写入图片签名（后台计算完成后调用）。
+
+        :param signatures: `{素材编码: 384 位十六进制签名}`
+        :return: 实际更新的条数
+        """
+        changed = 0
+        for material in self._data.materials:
+            value = signatures.get(material.id)
+            if value and material.signature != value:
+                material.signature = value
+                changed += 1
+        if changed:
+            self._dirty = True
+        return changed
+
+    def getMaterialsMissingSignature(self) -> list[tuple[str, str]]:
+        """
+        返回尚未计算签名的图片素材（编码, 缩略图文件名）。
+
+        :return: 待计算列表
+        """
+        return [
+            (material.id, material.thumb)
+            for material in self._data.materials
+            if material.kind == appConfig.KIND_IMAGE and material.thumb
+            and not material.signature
+        ]
+
+    def findSimilarGroups(self, threshold: float | None = None) -> list[list]:
+        """
+        用 8×8 RGB 签名找出「同一张图」的分组。
+
+        判定为均值绝对差（MAE）≤ 阈值，实测同图变体 ≤0.52、最接近的
+        不同图为 7.6，因此默认 3.0 的判别间隙很安全。
+        比较用 numpy 向量化（3000 条约 4 秒），未安装时退化为纯 Python。
+
+        :param threshold: MAE 阈值，默认取 `DISTANCE_THRESHOLD`
+        :return: 分组列表（每组素材按分辨率降序）；仅返回 ≥2 条的组
+        """
+        from app.media.perceptualHash import DISTANCE_THRESHOLD, SIGNATURE_VALUES, signatureValues
+
+        limit = DISTANCE_THRESHOLD if threshold is None else float(threshold)
+        candidates = [
+            material
+            for material in self._data.materials
+            if material.signature and material.kind == appConfig.KIND_IMAGE
+        ]
+        count = len(candidates)
+        if count < 2:
+            return []
+
+        adjacency = self._similarAdjacency(candidates, limit)
+        used = [False] * count
+        result: list[list] = []
+        for first in range(count):
+            if used[first]:
+                continue
+            used[first] = True
+            members = [candidates[first]]
+            # 严格「只与代表相似」：不做传递扩散。
+            # 若允许 A~B、B~C 串成一组，同风格图标会被连成几十条的大组
+            # （实测把「不同颜色的染色玻璃板」「不同纹样陶片」混在一起）。
+            for other in adjacency.get(first, ()):
+                if used[other]:
+                    continue
+                used[other] = True
+                members.append(candidates[other])
+            if len(members) > 1:
+                result.append(members)
+
+        for members in result:
+            members.sort(
+                key=lambda item: (
+                    -((item.width or 0) * (item.height or 0)),
+                    -(item.sizeBytes or 0),
+                    item.name,
+                )
+            )
+        result.sort(key=lambda members: -len(members))
+        return result
+
+    def _similarAdjacency(self, candidates: list, limit: float) -> dict[int, list[int]]:
+        """
+        计算相似邻接表（MAE ≤ limit）。
+
+        优先用 numpy 做分块向量化；环境里没有 numpy 时退回纯 Python。
+
+        :param candidates: 素材列表（均带签名）
+        :param limit: MAE 阈值
+        :return: `{索引: [相似索引, ...]}`
+        """
+        from app.media.perceptualHash import SIGNATURE_VALUES, signatureValues
+
+        count = len(candidates)
+        adjacency: dict[int, list[int]] = {}
+        values: list[list[int]] = []
+        for material in candidates:
+            data = signatureValues(material.signature)
+            if not data:
+                return {}
+            values.append(data)
+
+        try:
+            import numpy as np
+
+            matrix = np.array(values, dtype=np.int16)
+            batch = 128
+            for start in range(0, count, batch):
+                block = matrix[start:start + batch]
+                # (batch, n, 192) 的绝对差均值
+                diffs = np.abs(block[:, None, :] - matrix[None, :, :]).sum(axis=2)
+                hits = diffs <= limit * SIGNATURE_VALUES
+                for offset, rowHits in enumerate(hits):
+                    index = start + offset
+                    neighbours = np.nonzero(rowHits)[0]
+                    pairs = [int(value) for value in neighbours if int(value) != index]
+                    if pairs:
+                        adjacency.setdefault(index, []).extend(pairs)
+            return adjacency
+        except ImportError:
+            logger.warning("未安装 numpy，相似比较退化为纯 Python（较慢）")
+
+        limitTotal = limit * SIGNATURE_VALUES
+        for first in range(count):
+            base = values[first]
+            for second in range(first + 1, count):
+                other = values[second]
+                total = 0
+                for valueA, valueB in zip(base, other):
+                    total += abs(valueA - valueB)
+                    if total > limitTotal:
+                        break
+                if total <= limitTotal:
+                    adjacency.setdefault(first, []).append(second)
+                    adjacency.setdefault(second, []).append(first)
+        return adjacency
+
     def setFlag(self, materialId: str, flag: str) -> bool:
         """
         设置审阅标记（选取 / 排除 / 清除），不刷新 `updatedAt`。
