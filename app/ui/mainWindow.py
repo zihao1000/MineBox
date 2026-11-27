@@ -573,14 +573,32 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 状态恢复
 
+    def _centerOnScreen(self) -> None:
+        """把窗口居中放在主屏幕可用区域，并限制不超过屏幕尺寸。"""
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        width = min(1360, max(960, available.width() - 120))
+        height = min(860, max(640, available.height() - 120))
+        self.resize(width, height)
+        frame = self.frameGeometry()
+        frame.moveCenter(available.center())
+        self.move(frame.topLeft())
+
     def _restoreWindowState(self) -> None:
         """恢复窗口尺寸、分割比例、上次视图、主题与视图模式。"""
         geometry = self._config.get("windowGeometry")
+        restored = False
         if isinstance(geometry, list) and len(geometry) == 4:
             try:
                 self.setGeometry(*[int(value) for value in geometry])
+                restored = True
             except (TypeError, ValueError):
                 logger.warning("窗口尺寸配置无效，使用默认值")
+        if not restored:
+            # 首次启动：居中显示，且尺寸不超过屏幕可用区域
+            self._centerOnScreen()
 
         # 恢复面板布局（位置、尺寸、浮动状态）。旧配置里的
         # splitterSizes 已弃用，不再读取。
