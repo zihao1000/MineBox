@@ -167,7 +167,7 @@ def _buildFromVideo(source: Path, target: Path, maxEdge: int) -> Path | None:
     return _saveAsJpeg(image, target)
 
 
-def _readVideoFrame(cv2Module, source: Path, positionMs: int):
+def _readVideoFrame(cv2Module, source: Path, positionMs: int) -> "Image.Image | None":
     """
     读取视频指定位置的帧。
 

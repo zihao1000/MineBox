@@ -39,7 +39,7 @@ MAX_WORKERS = 8
 RETRY = 3
 
 
-def fetchJson(url: str):
+def fetchJson(url: str) -> object:
     """
     拉取并解析 JSON。
 

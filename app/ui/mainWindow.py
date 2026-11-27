@@ -42,6 +42,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from typing import TYPE_CHECKING
+
 import app.config as appConfig
 from app.core.filterEngine import FilterCondition
 from app.core.importer import importFiles, scanFiles
@@ -78,6 +80,9 @@ from app.ui.navTree import (
 )
 from app.ui.preferencesDialog import PreferencesDialog
 from app.ui.previewPanel import PreviewPanel
+
+if TYPE_CHECKING:  # 仅用于 `_readVideoFrame` 的返回标注
+    from PyQt5.QtGui import QImage
 from app.ui.reviewWindow import ReviewWindow
 
 logger = logging.getLogger(__name__)
@@ -975,7 +980,7 @@ class MainWindow(QMainWindow):
         """
         return self._tableView if self._viewStack.currentIndex() == INDEX_LIST else self._gridView
 
-    def _getCurrentMaterial(self):
+    def _getCurrentMaterial(self) -> Material | None:
         """
         返回当前选中素材。
 
@@ -1872,7 +1877,7 @@ class MainWindow(QMainWindow):
         usedNames.add(target.name)
         return target
 
-    def _buildFileMimeData(self, urls: list[QUrl]):
+    def _buildFileMimeData(self, urls: list[QUrl]) -> QMimeData:
         """
         构造带文件列表的剪贴板数据。
 
@@ -2147,7 +2152,7 @@ class MainWindow(QMainWindow):
         self._refreshAll()
         self.statusBar().showMessage("封面已更新", styles.STATUS_MESSAGE_MS)
 
-    def _readVideoFrame(self, source: Path, positionMs: int):
+    def _readVideoFrame(self, source: Path, positionMs: int) -> QImage | None:
         """
         读取视频指定位置的帧并等比缩到缩略图规格。
 

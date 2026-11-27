@@ -303,7 +303,7 @@ class MaterialModel(QAbstractTableModel):
         """
         return 0 if parent.isValid() else len(HEADERS)
 
-    def headerData(self, section: int, orientation, role=Qt.DisplayRole):
+    def headerData(self, section: int, orientation, role=Qt.DisplayRole) -> object:
         """
         返回表头文本。
 
@@ -317,7 +317,7 @@ class MaterialModel(QAbstractTableModel):
                 return HEADERS[section]
         return None
 
-    def data(self, index: QModelIndex, role=Qt.DisplayRole):
+    def data(self, index: QModelIndex, role=Qt.DisplayRole) -> object:
         """
         返回单元格数据。
 
@@ -350,7 +350,7 @@ class MaterialModel(QAbstractTableModel):
             return material.id
         return None
 
-    def flags(self, index: QModelIndex):
+    def flags(self, index: QModelIndex) -> Qt.ItemFlags:
         """
         返回单元格标志位。
 
@@ -394,7 +394,7 @@ class MaterialModel(QAbstractTableModel):
         payload.setData(MIME_MATERIAL_IDS, ",".join(materialIds).encode("utf-8"))
         return payload
 
-    def supportedDragActions(self):
+    def supportedDragActions(self) -> Qt.DropActions:
         """
         返回支持的拖拽动作。
 
@@ -417,7 +417,7 @@ class MaterialModel(QAbstractTableModel):
         self._pendingRows = list(range(len(self._materials)))
         self.endResetModel()
 
-    def _getSortKey(self, material: Material, column: int):
+    def _getSortKey(self, material: Material, column: int) -> object:
         """
         返回某列参与排序的键值。
 

@@ -26,7 +26,7 @@ _LEXER_FACTORIES: dict[str, type] = {
 }
 
 
-def createLexer(language: str | None):
+def createLexer(language: str | None) -> QsciLexer | None:
     """
     按语言标识创建 lexer 实例。
 

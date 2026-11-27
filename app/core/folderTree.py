@@ -25,6 +25,12 @@ def buildTree(materials: list[Material], folders: list[list[str]]) -> list[Folde
     roots: dict[str, FolderNode] = {}
 
     def ensureNode(path: list[str]) -> FolderNode | None:
+        """
+        确保路径对应的节点存在（自动补齐中间层级）。
+
+        :param path: 分类路径
+        :return: 叶子节点；空路径返回 None
+        """
         if not path:
             return None
         first = path[0]
@@ -121,6 +127,7 @@ def collectPaths(nodes: list[FolderNode]) -> list[list[str]]:
     paths: list[list[str]] = []
 
     def walk(node: FolderNode) -> None:
+        """递归收集子树里的全部路径。"""
         paths.append(list(node.path))
         for child in node.getSortedChildren():
             walk(child)

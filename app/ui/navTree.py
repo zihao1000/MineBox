@@ -144,6 +144,12 @@ class NavTree(QTreeWidget):
         roots: dict[str, dict] = {}
 
         def ensure(segments: list[str]) -> dict:
+            """
+            确保标签路径对应的节点存在。
+
+            :param segments: 标签各层级名称
+            :return: 叶子节点字典
+            """
             node = roots.setdefault(
                 segments[0],
                 {"name": segments[0], "path": segments[:1], "own": 0, "children": {}},
@@ -157,6 +163,12 @@ class NavTree(QTreeWidget):
             return current
 
         def accumulate(node: dict) -> int:
+            """
+            自下而上汇总计数（含子级）。
+
+            :param node: 节点字典
+            :return: 合计数量
+            """
             total = node["own"]
             for child in node["children"].values():
                 total += accumulate(child)
@@ -164,6 +176,13 @@ class NavTree(QTreeWidget):
             return total
 
         def build(node: dict, depth: int) -> QTreeWidgetItem:
+            """
+            递归构造标签树条目。
+
+            :param node: 节点字典
+            :param depth: 层级（0 为顶层，显示 # 前缀）
+            :return: 树条目
+            """
             prefix = "/".join(node["path"])
             count = node.get("total", node["own"])
             label = f"{'#' if depth == 0 else ''}{node['name']}（{count}）"
@@ -310,7 +329,7 @@ class NavTree(QTreeWidget):
                 return item
         return None
 
-    def _iterateItems(self):
+    def _iterateItems(self) -> list[QTreeWidgetItem]:
         """
         深度优先遍历全部条目。
 

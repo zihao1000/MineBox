@@ -26,6 +26,11 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import QColor, QFont, QImage, QPainter
 from PyQt5.QtWidgets import QWidget
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # 仅类型标注使用，运行时不导入
+    from app.models.material import Material
+
 from app.ui import styles, themeManager
 
 logger = logging.getLogger(__name__)
@@ -178,7 +183,7 @@ class ReviewWindow(QWidget):
 
     # ------------------------------------------------------------------ 数据
 
-    def currentMaterial(self):
+    def currentMaterial(self) -> Material | None:
         """
         返回当前素材。
 

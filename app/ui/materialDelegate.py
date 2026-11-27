@@ -114,7 +114,7 @@ class MaterialGridDelegate(QStyledItemDelegate):
 
         painter.restore()
 
-    def sizeHint(self, option, index):
+    def sizeHint(self, option, index) -> QSize:
         """
         返回单元格建议尺寸：必须与所属视图的 `gridSize` 一致。
 

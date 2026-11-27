@@ -899,6 +899,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 
 | 项目 | 约束 |
 | --- | --- |
+| 常量清单（代码为准） | 缩略图 `THUMB_MAX_EDGE=320`、`THUMB_QUALITY=82`；图标内存预算 `styles.ICON_CACHE_BUDGET_BYTES=64MB`；图标磁盘缓存 `ICON_CACHE_MAX_BYTES=200MB`、`ICON_CACHE_WRITE_BATCH=8`、`ICON_CACHE_FLUSH_MS=30`；多选预览 `MULTI_PREVIEW_LIMIT=300`、`MULTI_THUMB_SIZE=96`、`MULTI_ICON_BATCH=12`、`MULTI_ICON_INTERVAL_MS=24`；搜索防抖 `SEARCH_DEBOUNCE_MS=300`；选择节流 `SELECTION_THROTTLE_MS=100`、缓存 `SELECTION_CACHE_MS=250`；阅览放大镜 `MAGNIFIER_SIZE=300`（90–420 可调）、`MAGNIFIER_ZOOM=2`（1–8 可调）、整图缩放 `FIT_WHEEL_STEP=0.25`。**改这些值必须同步本节** |
 | 图标缓存 | 按**像素内存预算**淘汰（`ICON_CACHE_BUDGET_BYTES = 64 MB`，按最大尺寸 ARGB 估算），不按条数——条数反映不了真实占用，大图标下一张 ~190KB、小图标下同张数只 ~30KB |
 | 缩略图刷新 | 批量加载完成后**只对本批行**发 `dataChanged`，不得广播整个缩略图列——视图会把所有可见行重查一遍图标，滚动时白耗 CPU |
 | 大库全选 | 数千项全选**不得同步构建全部预览条目**：多选预览最多 `MULTI_PREVIEW_LIMIT = 300` 项，缩略图由 24ms 定时器分批解码填充；`selectionChanged` 经 100ms 单次定时器节流合并；选中数带 250ms 缓存（`currentChanged` 与 `selectionChanged` 会连着触发） |
@@ -944,9 +945,9 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | --- | --- |
 | **文件(F)** | 导入文件…　`Ctrl+I` ／ 导入文件夹…（递归扁平化）　`Ctrl+Shift+I` ／ 新建代码素材…　`Ctrl+N` ／ ― ／ 导入素材库… ／ 导出素材库…　`Ctrl+E` ／ 镜像导出…　`Ctrl+Shift+E` ／ ― ／ 更改素材库位置… ／ 打开素材库目录 ／ 检查库完整性… ／ ― ／ 退出 |
 | **编辑(E)** | 保存　`Ctrl+S` ／ ― ／ 复制　`Ctrl+C` ／ 复制文件　`Ctrl+Shift+C` ／ ― ／ 编辑元信息…　`F2` ／ 移动到文件夹… ／ 替换内容… ／ 批量编辑… ／ ― ／ 删除　`Delete` ／ ― ／ 首选项…　`Ctrl+,` |
-| **视图(V)** | 视图模式〔超大图标　`Ctrl+Shift+1` ／ 大图标　`Ctrl+Shift+2` ／ 中图标　`Ctrl+Shift+3` ／ 小图标　`Ctrl+Shift+4` ／ 列表　`Ctrl+Shift+5` ／ 详细信息　`Ctrl+Shift+6` ／ 平铺　`Ctrl+Shift+7` ／ 内容　`Ctrl+Shift+8`〕（八项互斥单选，每种视图一个快捷键，按菜单顺序 Ctrl+Shift+1..8） ／ ― ／ 排序方式〔最近更新 / 名称 / 评分 / 取用次数〕（互斥单选，决定筛选结果的默认顺序；表格表头点击是临时排序，筛选后重置） ／ ― ／ 显示全部素材 ／ 图片 ／ 视频 ／ 音频 ／ 代码 ／ 仅看收藏 ／ 最近使用 ／ ― ／ 高级筛选…　`Ctrl+Shift+F` ／ 清除筛选 ／ ― ／ 显示预览区 ／ 主题〔跟随系统 / 浅色 / 深色〕 ／ ― ／ 重新加载库　`F5` |
+| **视图(V)** | 视图模式〔超大图标　`Ctrl+Shift+1` ／ 大图标　`Ctrl+Shift+2` ／ 中图标　`Ctrl+Shift+3` ／ 小图标　`Ctrl+Shift+4` ／ 列表　`Ctrl+Shift+5` ／ 详细信息　`Ctrl+Shift+6` ／ 平铺　`Ctrl+Shift+7` ／ 内容　`Ctrl+Shift+8`〕（八项互斥单选，每种视图一个快捷键，按菜单顺序 Ctrl+Shift+1..8） ／ ― ／ 排序方式〔最近更新 / 名称 / 评分 / 取用次数〕（互斥单选，决定筛选结果的默认顺序；表格表头点击是临时排序，筛选后重置） ／ ― ／ 显示全部素材 ／ 图片 ／ 视频 ／ 音频 ／ 代码 ／ 仅看收藏 ／ 最近使用 ／ ― ／ 高级筛选…　`Ctrl+Shift+F` ／ **保存当前搜索为智能集合…** ／ 管理智能集合… ／ 清除筛选 ／ ― ／ 显示预览区 ／ 面板〔显示导航区 / 显示预览区 / 显示状态栏〕＋〔浏览布局（全开） / 阅览布局（隐藏导航） / 紧凑布局（只留素材区）〕 ／ 阅览模式(空格) ／ 主题〔跟随系统 / 浅色 / 深色〕 ／ ― ／ 重新加载库　`F5` |
 | **分类(C)** | 新建顶层文件夹… ／ 新建子文件夹… ／ ― ／ 重命名文件夹… ／ 删除文件夹… |
-| **播放(P)** | 播放 / 暂停　`Space` ／ 停止 ／ ― ／ 播放速度〔0.5× / 0.75× / 1.0× / 1.25× / 1.5× / 2.0×〕 ／ 将当前画面设为封面 ／ ― ／ 用系统播放器打开 |
+| **播放(P)** | 播放 / 暂停（**预览区焦点按空格**） ／ 停止 ／ ― ／ 播放速度〔0.5× / 0.75× / 1.0× / 1.25× / 1.5× / 2.0×〕 ／ 将当前画面设为封面 ／ ― ／ 用系统播放器打开 |
 | **帮助(H)** | 快捷键一览 ／ 关于 |
 
 菜单细则：
