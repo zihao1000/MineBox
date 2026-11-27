@@ -151,7 +151,7 @@ class MainWindow(QMainWindow):
         self._configSaveTimer.setInterval(CONFIG_SAVE_DELAY_MS)
         self._configSaveTimer.timeout.connect(self._saveConfigNow)
 
-        self.setWindowTitle(appConfig.APP_NAME)
+        self.setWindowTitle(f"{appConfig.APP_NAME}  {appConfig.APP_VERSION_TEXT}")
         self.resize(1360, 860)
         self._buildUi()
         self._connectActions()
@@ -2594,6 +2594,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self,
             f"关于 {appConfig.APP_NAME}",
-            f"{appConfig.APP_NAME} {appConfig.APP_VERSION}\n\n"
-            "本地单机多媒体素材库：图片、音视频与代码片段。",
+            f"{appConfig.APP_NAME}\n{appConfig.APP_VERSION_TEXT}\n\n"
+            "本地单机多媒体素材库：图片、音视频与代码片段。\n"
+            f"库格式 schemaVersion {appConfig.SCHEMA_VERSION}",
         )

@@ -12,6 +12,16 @@ from pathlib import Path
 
 APP_NAME = "素材管理器"
 
+# 版本标识：V=主版本、D=数据/日期版本、C=兼容性版本、E=版本类型
+APP_VERSION = "1.0"
+APP_VERSION_DATA = "26.0"
+APP_VERSION_COMPAT = 1
+APP_EDITION = "Basic"
+APP_VERSION_TEXT = (
+    f"V {APP_VERSION}  D {APP_VERSION_DATA}  "
+    f"C {APP_VERSION_COMPAT}  E {APP_EDITION}"
+)
+
 SCHEMA_VERSION = 1
 LIBRARY_FILENAME = "library.json"
 LOG_FILENAME = "app.log"

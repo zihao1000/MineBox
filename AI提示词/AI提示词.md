@@ -1,5 +1,11 @@
 # 素材管理器 · AI 开发提示词
 
+> **版本标识：V 1.0  D 26.0  C 1  E Basic**
+> 字段含义：`V` 主版本（`appConfig.APP_VERSION`）／`D` 数据版本（`APP_VERSION_DATA`）／
+> `C` 兼容性版本（`APP_VERSION_COMPAT`，与 `SCHEMA_VERSION` 对应）／`E` 版本类型（`APP_EDITION`）。
+> 统一由 `appConfig.APP_VERSION_TEXT` 生成，窗口标题与「关于」对话框必须使用该常量，
+> 不得在各处硬编码版本串。
+
 > 本文件是 AI 协作开发本项目的**唯一规格来源（Single Source of Truth）**。
 > 修改本文件即修改需求；任何实现与本文件冲突时，以本文件为准。
 > 开始编码前须完整阅读全文，不得只读其中一节就动手。
@@ -9,6 +15,8 @@
 ---
 
 ## 1. 项目简介
+
+本项目当前版本：**V 1.0  D 26.0  C 1  E Basic**（定义见文首与 `app/config.py`）。
 
 ### 1.1 定位
 
