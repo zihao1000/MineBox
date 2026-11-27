@@ -24,12 +24,13 @@ from PyQt5.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListView,
     QListWidget,
     QListWidgetItem,
-    QListView,
     QPushButton,
     QSizePolicy,
     QSlider,
+    QSplitter,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -794,7 +795,13 @@ class PreviewPanel(QWidget):
         self._infoForm.addRow("评分", self._buildRatingWidget())
         self._infoForm.addRow("来源", self._sourceLabel)
         self._infoForm.addRow("作者", self._authorLabel)
-        self._infoForm.addRow("拍摄", self._exifLabel)
+        # 拍摄信息最长，且 QFormLayout 不会为字段行计算换行高度，
+        # 因此不放进表单行，改为表单下方的整宽标签（允许换行）。
+        self._exifLabel.setWordWrap(True)
+        self._exifLabel.setTextFormat(Qt.PlainText)
+        self._exifLabel.setContentsMargins(
+            styles.MARGIN_BLOCK, 0, styles.MARGIN_BLOCK, 0
+        )
         self._infoForm.addRow("备注", self._noteLabel)
 
         self._copyButton = QPushButton("复制", self)
@@ -821,15 +828,52 @@ class PreviewPanel(QWidget):
         line.setFrameShape(QFrame.HLine)
         line.setFrameShadow(QFrame.Sunken)
 
+        # 信息区做成可拖动调整高度的下半区：把「信息表单 + 按钮行」装进容器，
+        # 与上方预览区一起放进垂直 QSplitter，用户可自行决定预览与信息各占多少。
+        infoPanel = QWidget(self)
+        infoLayout = QVBoxLayout(infoPanel)
+        infoLayout.setContentsMargins(0, 0, 0, 0)
+        infoLayout.setSpacing(styles.MARGIN_CONTROL)
+        infoLayout.addWidget(line)
+        infoLayout.addLayout(self._infoForm)
+        infoLayout.addWidget(self._exifLabel)
+        infoLayout.addLayout(buttonRow)
+
+        self._splitter = QSplitter(Qt.Vertical, self)
+        self._splitter.setChildrenCollapsible(False)
+        self._splitter.setHandleWidth(4)
+        self._splitter.addWidget(self._stack)
+        self._splitter.addWidget(infoPanel)
+        self._splitter.setStretchFactor(0, 3)
+        self._splitter.setStretchFactor(1, 1)
+        self._splitter.setSizes([420, 300])
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(styles.MARGIN_CONTROL)
-        layout.addWidget(self._stack, 1)
-        layout.addWidget(line)
-        layout.addLayout(self._infoForm)
-        layout.addLayout(buttonRow)
+        layout.setSpacing(0)
+        layout.addWidget(self._splitter)
 
         self._setButtonsEnabled(False)
+
+    def getSplitSizes(self) -> list[int]:
+        """
+        返回预览区与信息区的当前高度分配。
+
+        :return: [预览高度, 信息区高度]
+        """
+        return list(self._splitter.sizes())
+
+    def setSplitSizes(self, sizes: list[int]) -> None:
+        """
+        恢复预览区与信息区的高度分配。
+
+        :param sizes: [预览高度, 信息区高度]；长度不为 2 时忽略
+        """
+        if isinstance(sizes, list) and len(sizes) == 2:
+            try:
+                self._splitter.setSizes([max(0, int(value)) for value in sizes])
+            except (TypeError, ValueError):
+                pass
 
     def _buildRatingWidget(self) -> QWidget:
         """
@@ -1254,7 +1298,19 @@ class PreviewPanel(QWidget):
         self._sourceLabel.setText(material.source or "—")
         self._authorLabel.setText(material.author or "—")
         self._noteLabel.setText(material.note or "—")
-        self._exifLabel.setText(self._describeExif(material))
+        exifText = self._describeExif(material)
+        hasExif = exifText != "—"
+        self._exifLabel.setText(f"拍摄：{exifText}" if hasExif else "")
+        # 没有拍摄信息就整行隐藏，避免图标/网络图下面挂一行「—」占位置
+        self._setExifRowVisible(hasExif)
+
+    def _setExifRowVisible(self, visible: bool) -> None:
+        """
+        显示或隐藏「拍摄」整行（标签 + 值）。
+
+        :param visible: 是否显示
+        """
+        self._exifLabel.setVisible(visible)
 
     def _describeExif(self, material: Material) -> str:
         """
@@ -1399,4 +1455,5 @@ class PreviewPanel(QWidget):
         :param message: 提示文本
         """
         self._noteLabel.setText(message)
-        self._exifLabel.setText("—")
+        self._exifLabel.setText("")
+        self._setExifRowVisible(False)

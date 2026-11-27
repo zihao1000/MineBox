@@ -647,6 +647,9 @@ class MainWindow(QMainWindow):
         self._syncViewModeControls(viewMode)
         self._config["viewMode"] = viewMode
         self._applyTheme(self._theme, persist=False)
+        previewSplit = self._config.get("previewSplit")
+        if isinstance(previewSplit, list):
+            self._preview.setSplitSizes(previewSplit)
         self._viewMode = restoredView
         self._refreshing = False
 
@@ -2761,6 +2764,8 @@ class MainWindow(QMainWindow):
         self._config["dockState"] = bytes(
             self.saveState().toBase64()
         ).decode("ascii")
+        # 预览面板内「预览图 / 信息区」的高度分配也一并记住
+        self._config["previewSplit"] = self._preview.getSplitSizes()
         self._config["lastView"] = {"type": self._viewMode[0], "payload": self._viewMode[1]}
         saveConfig(self._config)
 
