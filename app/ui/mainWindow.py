@@ -156,7 +156,7 @@ class MainWindow(QMainWindow):
         self._configSaveTimer.setInterval(CONFIG_SAVE_DELAY_MS)
         self._configSaveTimer.timeout.connect(self._saveConfigNow)
 
-        self.setWindowTitle(f"{appConfig.APP_NAME}  {appConfig.APP_VERSION_TEXT}")
+        self.setWindowTitle(f"{appConfig.APP_NAME}  {appConfig.APP_VERSION}")
         self.resize(1360, 860)
         self._buildUi()
         self._connectActions()
