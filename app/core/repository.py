@@ -536,40 +536,67 @@ class MaterialRepository:
             and not material.signature
         ]
 
-    def findSimilarGroups(self, threshold: float | None = None) -> list[list]:
+    def findSimilarGroups(self, threshold: float | None = None, progress=None) -> list[list]:
         """
-        用 8×8 RGB 签名找出「同一张图」的分组。
+        找出「几乎逐像素相同」的图片分组（两阶段判定）。
 
-        判定为均值绝对差（MAE）≤ 阈值，实测同图变体 ≤0.52、最接近的
-        不同图为 7.6，因此默认 3.0 的判别间隙很安全。
-        比较用 numpy 向量化（3000 条约 4 秒），未安装时退化为纯 Python。
+        为什么必须两阶段：8×8 签名对「同风格不同素材」（同系列图标、同一建筑
+        的不同截图）几乎没有分辨力，只能做粗筛；真正的判定要在 256×256 上
+        计算 MAE 与差异像素占比。
 
-        :param threshold: MAE 阈值，默认取 `DISTANCE_THRESHOLD`
-        :return: 分组列表（每组素材按分辨率降序）；仅返回 ≥2 条的组
+        阈值取自实测：
+            同图重压缩   MAE 0.63 / 差异像素 0.0%
+            同图轻微缩放 MAE 0.19 / 0.5%
+            不同素材最小 MAE 0.43 / 1.0%（同建筑不同角落）
+        → 默认 0.7 / 0.8% 能挡住不同素材，代价是漏掉大幅缩小版本。
+
+        :param threshold: 精算 MAE 上限，默认 `PRECISE_MAE`
+        :param progress: 进度回调 `(done, total) -> None`，可为 None
+        :return: 分组列表（每组按分辨率降序）；仅返回 ≥2 条的组
         """
-        from app.media.perceptualHash import DISTANCE_THRESHOLD, SIGNATURE_VALUES, signatureValues
+        from app.media.perceptualHash import (
+            PRECISE_CHANGED_PERCENT,
+            PRECISE_MAE,
+            compareThumbnails,
+            signatureValues,
+        )
 
-        limit = DISTANCE_THRESHOLD if threshold is None else float(threshold)
+        limit = PRECISE_MAE if threshold is None else float(threshold)
+        root = self.getLibraryRoot()
         candidates = [
             material
             for material in self._data.materials
             if material.signature and material.kind == appConfig.KIND_IMAGE
+            and material.thumb
         ]
-        count = len(candidates)
-        if count < 2:
+        if len(candidates) < 2:
             return []
 
-        adjacency = self._similarAdjacency(candidates, limit)
-        used = [False] * count
+        # 阶段一：8×8 签名粗筛（阈值 2.0 实测不漏，候选约 400 对）
+        pairs = self._coarsePairs(candidates, 2.0)
+        total = len(pairs) or 1
+
+        # 阶段二：256×256 精算
+        adjacency: dict[int, list[int]] = {}
+        for index, (first, second) in enumerate(pairs, start=1):
+            materialA = candidates[first]
+            materialB = candidates[second]
+            mae, changed = compareThumbnails(
+                root / materialA.thumb, root / materialB.thumb
+            )
+            if mae <= limit and changed <= PRECISE_CHANGED_PERCENT:
+                adjacency.setdefault(first, []).append(second)
+                adjacency.setdefault(second, []).append(first)
+            if progress is not None and index % 50 == 0:
+                progress(index, total)
+
+        used = [False] * len(candidates)
         result: list[list] = []
-        for first in range(count):
+        for first in range(len(candidates)):
             if used[first]:
                 continue
             used[first] = True
             members = [candidates[first]]
-            # 严格「只与代表相似」：不做传递扩散。
-            # 若允许 A~B、B~C 串成一组，同风格图标会被连成几十条的大组
-            # （实测把「不同颜色的染色玻璃板」「不同纹样陶片」混在一起）。
             for other in adjacency.get(first, ()):
                 if used[other]:
                     continue
@@ -589,51 +616,44 @@ class MaterialRepository:
         result.sort(key=lambda members: -len(members))
         return result
 
-    def _similarAdjacency(self, candidates: list, limit: float) -> dict[int, list[int]]:
+    def _coarsePairs(self, candidates: list, coarseLimit: float) -> list[tuple[int, int]]:
         """
-        计算相似邻接表（MAE ≤ limit）。
+        用 8×8 签名粗筛候选对（MAE ≤ coarseLimit）。
 
-        优先用 numpy 做分块向量化；环境里没有 numpy 时退回纯 Python。
-
-        :param candidates: 素材列表（均带签名）
-        :param limit: MAE 阈值
-        :return: `{索引: [相似索引, ...]}`
+        :param candidates: 素材列表（均带签名与缩略图）
+        :param coarseLimit: 粗筛阈值
+        :return: 索引对列表
         """
         from app.media.perceptualHash import SIGNATURE_VALUES, signatureValues
 
-        count = len(candidates)
-        adjacency: dict[int, list[int]] = {}
-        values: list[list[int]] = []
-        for material in candidates:
-            data = signatureValues(material.signature)
-            if not data:
-                return {}
-            values.append(data)
+        values = [signatureValues(material.signature) for material in candidates]
+        if any(not value for value in values):
+            return []
 
+        pairs: list[tuple[int, int]] = []
         try:
             import numpy as np
 
             matrix = np.array(values, dtype=np.int16)
+            limitTotal = coarseLimit * SIGNATURE_VALUES
             batch = 128
-            for start in range(0, count, batch):
+            for start in range(0, len(candidates), batch):
                 block = matrix[start:start + batch]
-                # (batch, n, 192) 的绝对差均值
-                diffs = np.abs(block[:, None, :] - matrix[None, :, :]).sum(axis=2)
-                hits = diffs <= limit * SIGNATURE_VALUES
-                for offset, rowHits in enumerate(hits):
+                sums = np.abs(block[:, None, :] - matrix[None, :, :]).sum(axis=2)
+                for offset, row in enumerate(sums <= limitTotal):
                     index = start + offset
-                    neighbours = np.nonzero(rowHits)[0]
-                    pairs = [int(value) for value in neighbours if int(value) != index]
-                    if pairs:
-                        adjacency.setdefault(index, []).extend(pairs)
-            return adjacency
+                    for other in np.nonzero(row)[0]:
+                        otherIndex = int(other)
+                        if otherIndex > index:
+                            pairs.append((index, otherIndex))
+            return pairs
         except ImportError:
-            logger.warning("未安装 numpy，相似比较退化为纯 Python（较慢）")
+            logger.warning("未安装 numpy，相似粗筛退化为纯 Python（较慢）")
 
-        limitTotal = limit * SIGNATURE_VALUES
-        for first in range(count):
+        limitTotal = coarseLimit * SIGNATURE_VALUES
+        for first in range(len(candidates)):
             base = values[first]
-            for second in range(first + 1, count):
+            for second in range(first + 1, len(candidates)):
                 other = values[second]
                 total = 0
                 for valueA, valueB in zip(base, other):
@@ -641,9 +661,8 @@ class MaterialRepository:
                     if total > limitTotal:
                         break
                 if total <= limitTotal:
-                    adjacency.setdefault(first, []).append(second)
-                    adjacency.setdefault(second, []).append(first)
-        return adjacency
+                    pairs.append((first, second))
+        return pairs
 
     def setFlag(self, materialId: str, flag: str) -> bool:
         """

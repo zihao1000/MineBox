@@ -49,7 +49,7 @@ class SimilarDialog(QDialog):
         themeName: str,
         parent=None,
         recompute=None,
-        threshold: float = 1.0,
+        threshold: float = 0.7,
     ) -> None:
         """
         构造对话框。
@@ -90,12 +90,12 @@ class SimilarDialog(QDialog):
         controls = QHBoxLayout()
         controls.addWidget(QLabel("差异阈值", self))
         self._thresholdBox = QDoubleSpinBox(self)
-        self._thresholdBox.setRange(0.2, 8.0)
-        self._thresholdBox.setSingleStep(0.2)
+        self._thresholdBox.setRange(0.1, 2.0)
+        self._thresholdBox.setSingleStep(0.1)
         self._thresholdBox.setDecimals(1)
         self._thresholdBox.setValue(self._threshold)
         self._thresholdBox.setToolTip(
-            "平均像素差上限：0.5 只找几乎像素级相同的图；数值越大越宽松"
+            "256×256 精算的平均像素差上限：0.7 只找几乎逐像素相同的图；调大更宽松但误报增加"
         )
         controls.addWidget(self._thresholdBox)
         if self._recompute is not None:
@@ -131,11 +131,12 @@ class SimilarDialog(QDialog):
         self._tree.clear()
         totalItems = sum(len(group) for group in groups)
         self._summary.setText(
-            f"共找到 <b>{len(groups)}</b> 组相似素材，涉及 <b>{totalItems}</b> 条。"
+            f"共找到 <b>{len(groups)}</b> 组重复图片，涉及 <b>{totalItems}</b> 条。"
             "每组分辨率最高的一条默认保留，其余默认勾选。<br>"
-            "<b>请展开核对缩略图后再删除</b>：判定基于 8×8 缩略签名，"
-            "同风格的不同素材（同系列图标、同一建筑的不同截图）在缩略下可能几乎一致，"
-            "会造成误判。阈值越小越严格。"
+            "判定方式：8×8 签名粗筛 + <b>256×256 精算</b>（平均像素差 ≤ 阈值且差异像素 ≤ 0.8%），"
+            "只找「几乎逐像素相同」的图。<br>"
+            "仍建议展开核对缩略图：动画相邻帧（如指南针 #07/#08）与同贴图不同数据"
+            "（如发射器/投掷器）可能被判为重复。"
         )
         self.setWindowTitle(f"查找相似素材（{len(groups)} 组 / {totalItems} 条）")
 

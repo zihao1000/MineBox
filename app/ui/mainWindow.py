@@ -1968,14 +1968,28 @@ class MainWindow(QMainWindow):
             )
             return
 
-        threshold = float(self._config.get("similarThreshold", 1.0))
-        groups = self._repository.findSimilarGroups(threshold)
+        threshold = float(self._config.get("similarThreshold", 0.7))
+        progress = QProgressDialog("正在比对图片（256×256 精算）…", "取消", 0, 100, self)
+        progress.setWindowTitle("查找重复图片")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(300)
+        progress.setValue(0)
+
+        def onProgress(done: int, total: int) -> None:
+            progress.setMaximum(total)
+            progress.setValue(done)
+            QApplication.processEvents()
+
+        groups = self._repository.findSimilarGroups(threshold, progress=onProgress)
+        progress.close()
+        progress.deleteLater()
         if not groups:
             QMessageBox.information(
                 self,
-                "查找相似素材",
-                f"按当前阈值（{threshold:.1f}）没有发现重复图片。\n"
-                "可以在对话框中调大阈值后重新查找。",
+                "查找重复图片",
+                f"按当前阈值（MAE ≤ {threshold:.1f}）没有发现重复图片。\n"
+                "该功能只找「几乎逐像素相同」的图（如同图不同格式、重压缩、轻度缩放），"
+                "不会把同风格的不同素材判为重复。",
             )
             return
 

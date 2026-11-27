@@ -79,3 +79,54 @@ def meanAbsoluteError(first: str, second: str) -> float:
     for valueA, valueB in zip(valuesA, valuesB):
         total += abs(valueA - valueB)
     return total / SIGNATURE_VALUES
+
+
+# ----------------------------------------------------------------- 精算比较
+
+# 精算阈值：几乎逐像素相同才算重复。实测数据：
+#   同图重压缩   MAE 0.63 / 差异像素 0.0%
+#   同图轻微缩放 MAE 0.19 / 差异像素 0.5%
+#   不同素材最小 MAE 0.43 / 差异像素 1.0%（同建筑不同角落）
+#   → 用 0.7 / 0.8% 可挡住不同素材，代价是漏掉大幅缩小版本（可接受）
+PRECISE_MAE = 0.7
+PRECISE_CHANGED_PERCENT = 0.8
+PRECISE_SIZE = (256, 256)
+
+
+def compareThumbnails(firstPath: Path, secondPath: Path) -> tuple[float, float]:
+    """
+    在 256×256 上精确比较两张图，返回 (MAE, 差异像素占比%)。
+
+    8×8 签名只用于粗筛：它对「同风格不同素材」几乎没有分辨力，
+    真正的判定必须回到较高分辨率。
+
+    :param firstPath: 第一张图
+    :param secondPath: 第二张图
+    :return: (平均绝对差, 差异像素百分比)；读取失败返回 (255, 100)
+    """
+    try:
+        from PIL import Image, ImageChops
+
+        with Image.open(firstPath) as first, Image.open(secondPath) as second:
+            imageA = first.convert("RGB").resize(PRECISE_SIZE, Image.BOX)
+            imageB = second.convert("RGB").resize(PRECISE_SIZE, Image.BOX)
+            diff = ImageChops.difference(imageA, imageB).convert("L")
+            pixels = list(diff.getdata())
+    except (OSError, ValueError) as error:
+        logger.debug("精算比较失败：%s", error)
+        return 255.0, 100.0
+    total = sum(pixels)
+    changed = sum(1 for value in pixels if value > 8)
+    return total / len(pixels), changed / len(pixels) * 100
+
+
+def isSameImage(firstPath: Path, secondPath: Path) -> bool:
+    """
+    判断两张图是否「几乎逐像素相同」。
+
+    :param firstPath: 第一张图
+    :param secondPath: 第二张图
+    :return: 相同返回 True
+    """
+    mae, changed = compareThumbnails(firstPath, secondPath)
+    return mae <= PRECISE_MAE and changed <= PRECISE_CHANGED_PERCENT
