@@ -578,6 +578,10 @@ class MaterialRepository:
 
         # 阶段二：256×256 精算
         adjacency: dict[int, list[int]] = {}
+        # 记录「像素完全一致」的组：这类组里所有文件承载相同信息，
+        # 应保留体积最小者（例如同图的 PNG 262 KB 与 JPEG 50 KB 像素相同，
+        # 保留 PNG 只是白占 200 KB）。
+        identicalPairs: set[tuple[int, int]] = set()
         for index, (first, second) in enumerate(pairs, start=1):
             materialA = candidates[first]
             materialB = candidates[second]
@@ -587,6 +591,8 @@ class MaterialRepository:
             if mae <= limit and changed <= PRECISE_CHANGED_PERCENT:
                 adjacency.setdefault(first, []).append(second)
                 adjacency.setdefault(second, []).append(first)
+                if mae <= 0.01 and changed == 0.0:
+                    identicalPairs.add((materialA.id, materialB.id))
             if progress is not None and index % 50 == 0:
                 progress(index, total)
 
@@ -606,15 +612,41 @@ class MaterialRepository:
                 result.append(members)
 
         for members in result:
-            members.sort(
-                key=lambda item: (
-                    -((item.width or 0) * (item.height or 0)),
-                    -(item.sizeBytes or 0),
-                    item.name,
+            members.sort(key=lambda item: -(item.sizeBytes or 0))
+            if self._groupIsIdentical(members, identicalPairs):
+                # 像素完全一致：信息相同，保留体积最小者（编码更高效）
+                members.sort(key=lambda item: (item.sizeBytes or 0, item.name))
+            else:
+                # 存在真实画质差异：保留分辨率与体积最大者（信息最多）
+                members.sort(
+                    key=lambda item: (
+                        -((item.width or 0) * (item.height or 0)),
+                        -(item.sizeBytes or 0),
+                        item.name,
+                    )
                 )
-            )
         result.sort(key=lambda members: -len(members))
         return result
+
+    def _groupIsIdentical(self, members: list, identicalPairs: set) -> bool:
+        """
+        判断组内是否所有成员两两像素完全一致。
+
+        :param members: 组内素材
+        :param identicalPairs: 像素完全一致的素材编码对
+        :return: 全部一致返回 True
+        """
+        if len(members) < 2:
+            return False
+        for firstIndex in range(len(members)):
+            for secondIndex in range(firstIndex + 1, len(members)):
+                first = members[firstIndex]
+                second = members[secondIndex]
+                if (first.id, second.id) not in identicalPairs and (
+                    second.id, first.id
+                ) not in identicalPairs:
+                    return False
+        return True
 
     def _coarsePairs(self, candidates: list, coarseLimit: float) -> list[tuple[int, int]]:
         """

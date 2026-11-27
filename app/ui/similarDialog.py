@@ -16,7 +16,7 @@ import logging
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QSize
-from PyQt5.QtGui import QIcon, QPixmap
+from PyQt5.QtGui import QBrush, QColor, QIcon, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -29,7 +29,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
 )
 
-from app.media.perceptualHash import meanAbsoluteError
+from app.media.perceptualHash import compareThumbnails, meanAbsoluteError
 from app.ui import formats, styles
 
 logger = logging.getLogger(__name__)
@@ -135,15 +135,25 @@ class SimilarDialog(QDialog):
             "每组分辨率最高的一条默认保留，其余默认勾选。<br>"
             "判定方式：8×8 签名粗筛 + <b>256×256 精算</b>（平均像素差 ≤ 阈值且差异像素 ≤ 0.8%），"
             "只找「几乎逐像素相同」的图。<br>"
-            "仍建议展开核对缩略图：动画相邻帧（如指南针 #07/#08）与同贴图不同数据"
-            "（如发射器/投掷器）可能被判为重复。"
+            "组标题标绿「像素完全相同」的可放心清理；标橙「画质略有差异」的多为"
+            "动画相邻帧或同贴图不同物品（如发射器/投掷器、箱子/陷阱箱），请核对后再删。"
         )
         self.setWindowTitle(f"查找相似素材（{len(groups)} 组 / {totalItems} 条）")
 
         for groupIndex, group in enumerate(groups, start=1):
             leader = group[0]
+            identical = self._groupIsIdentical(group)
+            savedBytes = sum(member.sizeBytes or 0 for member in group[1:])
+            tag = "像素完全相同" if identical else "画质略有差异，请核对"
             groupItem = QTreeWidgetItem(
-                [f"第 {groupIndex} 组（{len(group)} 条，保留：{leader.name}）", "", "", ""]
+                [
+                    f"第 {groupIndex} 组（{len(group)} 条 · {tag} · "
+                    f"保留 {leader.name} · 可省 {formats.formatSize(savedBytes)}）",
+                    "", "", "",
+                ]
+            )
+            groupItem.setForeground(
+                0, QBrush(QColor("#2e9e4f" if identical else "#d9822b"))
             )
             groupItem.setFlags(Qt.ItemIsEnabled)
             self._tree.addTopLevelItem(groupItem)
@@ -167,6 +177,22 @@ class SimilarDialog(QDialog):
                 item.setToolTip(0, f"{member.name}\n{member.getCategoryText()}")
                 groupItem.addChild(item)
             groupItem.setExpanded(len(group) <= 6)
+
+    def _groupIsIdentical(self, group: list) -> bool:
+        """
+        判断组内是否像素完全一致（组内成员仅 2–4 条，逐个与首项比较即可）。
+
+        :param group: 组内素材
+        :return: 全部与首项像素一致时返回 True
+        """
+        if len(group) < 2:
+            return False
+        leaderPath = self._libraryRoot / group[0].thumb
+        for member in group[1:]:
+            mae, changed = compareThumbnails(leaderPath, self._libraryRoot / member.thumb)
+            if mae > 0.01 or changed > 0.0:
+                return False
+        return True
 
     def _thumbIcon(self, material) -> QIcon:
         """
