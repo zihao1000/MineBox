@@ -1,1 +1,1 @@
-"""AssetBox：app/ui 包。"""
+"""SiftBox：app/ui 包。"""

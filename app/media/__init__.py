@@ -1,1 +1,1 @@
-"""AssetBox：app/media 包。"""
+"""SiftBox：app/media 包。"""

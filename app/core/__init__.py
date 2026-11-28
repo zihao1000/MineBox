@@ -1,1 +1,1 @@
-"""AssetBox：app/core 包。"""
+"""SiftBox：app/core 包。"""

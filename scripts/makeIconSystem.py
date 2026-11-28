@@ -34,7 +34,7 @@ LETTER_RATIO = 0.42
 
 # 深色模式：统一蓝系邻近色作为家族签名（各产品只改底板色与字母色）
 PRODUCTS_DARK = [
-    {"code": "M", "name": "素材管理器", "plate": "#12314F", "letter": "#5EC8F5"},
+    {"code": "M", "name": "SiftBox", "plate": "#12314F", "letter": "#5EC8F5"},
     {"code": "L", "name": "素材库", "plate": "#241A45", "letter": "#B39DDB"},
     {"code": "S", "name": "工作室", "plate": "#123A32", "letter": "#4DD0B1"},
     {"code": "C", "name": "云端", "plate": "#3A2210", "letter": "#FFB74D"},
@@ -47,7 +47,7 @@ PRODUCTS_DARK = [
 # 跟随产品色相后每个图标内部才协调。span 取 60°（比深色的 100° 窄），
 # 避免浅底上出现"糖果色边框"。
 PRODUCTS_LIGHT = [
-    {"code": "M", "name": "素材管理器", "plate": "#E9F2FB", "letter": "#0F5C8C",
+    {"code": "M", "name": "SiftBox", "plate": "#E9F2FB", "letter": "#0F5C8C",
      "hueStart": 168, "hueSpan": 60, "saturation": 0.40},
     {"code": "L", "name": "素材库", "plate": "#EFEAF9", "letter": "#4B2E8F",
      "hueStart": 231, "hueSpan": 60, "saturation": 0.36},

@@ -1,1 +1,1 @@
-"""AssetBox：app/models 包。"""
+"""SiftBox：app/models 包。"""
