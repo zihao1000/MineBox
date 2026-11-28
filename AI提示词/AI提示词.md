@@ -1294,6 +1294,33 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 
 ---
 
+## 测试与覆盖率（2026-11-28）
+
+**11 套测试**，总覆盖率 **73%**（7642 语句 / 2086 未覆盖）。详见 `tests/README.md`。
+
+| 套件 | 重点 |
+| --- | --- |
+| `unit_core_test` | 每个数据层公开函数的正常/边界/非法参数 |
+| `unit_storage_test` | 存储层全函数，临时库隔离 |
+| `feature_test` | F-46~F-52 功能 |
+| `gui_actions_test` | **16 个高风险菜单动作，每个独立子进程验证不崩溃** + 视图/排序/表格/筛选/面板/主题/快捷键/多库 |
+| `gui_review_test` | 阅览模式全流程 + 预览面板各类型 |
+
+**五条硬约束**（违反会导致假通过或误报）：
+
+1. GUI 测试**不得用 `QT_QPA_PLATFORM=offscreen`**——该平台下 `QMessageBox.information()` 直接 segfault（实测 offscreen=139，原生平台正常）。
+2. 高风险菜单动作**必须进程隔离**——否则一个 abort 会中断整轮且无法定位。
+3. 主进程与子进程**不得共用同一素材库**——并发读写 `library.json` 会竞态崩溃。
+4. 用 `os._exit` 规避 Qt 析构 abort 时，**必须先 `coverage.Coverage.current().stop()/save()`**，否则丢覆盖率。
+5. 断言按**实际 API** 写：写测试前先读实现，不猜属性名（本轮踩过 `_magnifierSize`→`_size`、`togglePanelActions`→三个独立 action 等）。
+
+**本轮发现的用户可见崩溃**（此前 10 套测试全绿也未发现）：
+- 「新建代码素材」「编辑代码」——`CodeMaterialDialog` 两处调用参数错位
+- 「检查库完整性」——`IntegrityDialog` 未导入（NameError → abort）
+- 「高级筛选」——`FilterPanel` 多传 `tagCounts` 实参
+
+结论：**只跑冒烟与数据层测试覆盖不到真实点击路径**，GUI 动作遍历是必需项。
+
 ## 11. 验收标准
 
 功能交付时须同时满足：

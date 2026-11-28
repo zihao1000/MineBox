@@ -91,7 +91,7 @@ def testConfig() -> None:
     check(".zzz 未知→text", appConfig.getLanguageByExtension(".zzz"), "text")
     checkTrue("配置目录是 Path", isinstance(appConfig.getConfigDir(), Path))
     checkTrue("配置文件名为 config.json", appConfig.getConfigPath().name == "config.json")
-    checkTrue("默认库目录含素材管理器", "素材管理器" in str(appConfig.getDefaultLibraryRoot()))
+    checkTrue("默认库目录含产品名", appConfig.APP_NAME in str(appConfig.getDefaultLibraryRoot()))
     checkTrue("版本串完整", appConfig.APP_VERSION_TEXT == "V 1.0  D 26.0  C 1  E Basic")
 
 

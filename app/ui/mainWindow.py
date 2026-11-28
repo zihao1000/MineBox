@@ -55,7 +55,7 @@ from app.storage.fileVault import FileVault
 from app.storage.libraryStore import LibraryError
 from app.ui import formats, styles, themeManager
 from app.ui.codeEditorDialog import CodeMaterialDialog
-from app.ui.dialogs import BatchEditDialog, FolderPickerDialog, MetaDialog
+from app.ui.dialogs import BatchEditDialog, FolderPickerDialog, IntegrityDialog, MetaDialog
 from app.ui.explorerBar import ExplorerBar
 from app.ui.filterPanel import FilterPanel
 from app.ui.importWorker import ImportWorker
@@ -872,7 +872,7 @@ class MainWindow(QMainWindow):
 
     def _onAdvancedFilter(self) -> None:
         """打开高级筛选面板。"""
-        dialog = FilterPanel(self._condition, self._repository.getTagCounts(), self)
+        dialog = FilterPanel(self._condition, self)
         dialog.conditionChanged.connect(self._onConditionChanged)
         dialog.exec_()
         self._applyFilter()
@@ -1795,7 +1795,13 @@ class MainWindow(QMainWindow):
 
     def _onNewCodeMaterial(self) -> None:
         """菜单「新建代码素材」。"""
-        dialog = CodeMaterialDialog(None, self._getFolderOptions(), self)
+        dialog = CodeMaterialDialog(
+            self._theme,
+            self._getFolderOptions(),
+            None,
+            self._currentImportCategory(),
+            self,
+        )
         if dialog.exec_() != CodeMaterialDialog.Accepted:
             return
         material = self._repository.createCodeMaterial(
@@ -2276,7 +2282,13 @@ class MainWindow(QMainWindow):
 
         :param material: 代码素材
         """
-        dialog = CodeMaterialDialog(material, self._getFolderOptions(), self)
+        dialog = CodeMaterialDialog(
+            self._theme,
+            self._getFolderOptions(),
+            material,
+            None,
+            self,
+        )
         if dialog.exec_() != CodeMaterialDialog.Accepted:
             return
         self._repository.updateCodeMaterial(
