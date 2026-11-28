@@ -202,11 +202,15 @@ def main() -> int:
     application = QApplication(sys.argv)
     application.setStyle("Fusion")
     application.setApplicationName(appConfig.APP_NAME)
-    # 图标必须设在 QApplication 上：仅设窗口图标时任务栏有时仍显示 Qt 默认图标
-    if appConfig.APP_ICON_PATH.exists():
-        application.setWindowIcon(QIcon(str(appConfig.APP_ICON_PATH)))
+    # 图标必须设在 QApplication 上：仅设窗口图标时任务栏有时仍显示 Qt 默认图标。
+    # 双主题：深色模式用深底图标、浅色模式用浅底图标（窗口层还会随主题再切换一次）
+    initialTheme = str(loadConfig().get("theme", themeManager.THEME_SYSTEM))
+    isDark = themeManager.resolveTheme(initialTheme) == themeManager.THEME_DARK
+    iconPath = appConfig.APP_ICON_DARK if isDark else appConfig.APP_ICON_LIGHT
+    if iconPath.exists():
+        application.setWindowIcon(QIcon(str(iconPath)))
     else:
-        logger.warning("应用图标缺失：%s", appConfig.APP_ICON_PATH)
+        logger.warning("应用图标缺失：%s", iconPath)
 
     config = loadConfig()
     themeManager.applyTheme(application, str(config.get("theme", themeManager.THEME_SYSTEM)))

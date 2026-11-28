@@ -31,16 +31,32 @@ FONT_BOLD = "C:/Windows/Fonts/segoeuib.ttf"
 CORNER_RATIO = 0.2225
 LETTER_RATIO = 0.44
 
-# (代号, 产品名, 底板色, 字母色, 包裹色)
-# 包裹色规则：与底板同色相，明度约为底板的 1.8–2.2 倍（"比较暗的彩色"）
-PRODUCTS = [
-    ("M", "素材管理器", "#0A1A2F", "#4FC3F7", "#12304F"),
-    ("L", "素材库", "#171029", "#B39DDB", "#2A1A4A"),
-    ("S", "工作室", "#08211D", "#4DD0B1", "#0F3A31"),
-    ("C", "云端", "#2A1706", "#FFB74D", "#4A280B"),
-    ("A", "助手", "#2A0F18", "#FF80AB", "#4A1B2B"),
-    ("R", "审阅", "#12181F", "#B0BEC5", "#222C36"),
+# 深色模式：(代号, 产品名, 底板色, 字母色)
+# 底板刻意比"纯黑"亮一档（明度约 19%），否则图标在深色任务栏里像一块黑洞，
+# 彩虹包裹也完全看不出来（实测 #0A1A2F 时 16px 下彩虹不可见）。
+PRODUCTS_DARK = [
+    ("M", "素材管理器", "#12314F", "#6FD3FF"),
+    ("L", "素材库", "#241A45", "#C6B3F0"),
+    ("S", "工作室", "#123A32", "#5FE0C4"),
+    ("C", "云端", "#3A2210", "#FFC46B"),
+    ("A", "助手", "#3A1522", "#FF9CBF"),
+    ("R", "审阅", "#1E2732", "#C3CEDB"),
 ]
+
+# 浅色模式：(代号, 产品名, 底板色, 字母色)
+# 浅底 + 深字母；底板带轻微色相，避免纯白在浅色任务栏上"消失"。
+PRODUCTS_LIGHT = [
+    ("M", "素材管理器", "#E9F2FB", "#0F5C8C"),
+    ("L", "素材库", "#EFEAF9", "#4B2E8F"),
+    ("S", "工作室", "#E3F5F0", "#0E6B57"),
+    ("C", "云端", "#FCEFE0", "#96500B"),
+    ("A", "助手", "#FBE9EF", "#9B2350"),
+    ("R", "审阅", "#EDF1F5", "#334455"),
+]
+
+# 彩虹包裹参数：深色模式要更亮一些才看得见；浅色模式要更淡，否则刺眼
+RAINBOW_DARK = {"saturation": 0.68, "value": 0.42, "inner": 0.40, "outer": 0.82}
+RAINBOW_LIGHT = {"saturation": 0.58, "value": 0.92, "inner": 0.42, "outer": 0.86}
 
 
 def hexToRgb(text: str) -> tuple[int, int, int]:
@@ -167,31 +183,57 @@ def makeProductLine() -> None:
     """生成产品线全部图标与全家福。"""
     labelFont = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 18)
     icons = []
-    for code, product, plateHex, letterHex, wrapHex in PRODUCTS:
-        icon = export(buildRainbowIcon(code, plateHex, letterHex), f"{code}_{product}")
-        icons.append((code, product, icon))
+    for variant, source, rainbow in (
+        ("dark", PRODUCTS_DARK, RAINBOW_DARK),
+        ("light", PRODUCTS_LIGHT, RAINBOW_LIGHT),
+    ):
+        for code, product, plateHex, letterHex in source:
+            icon = export(
+                buildRainbowIcon(code, plateHex, letterHex, rainbow),
+                f"{code}_{product}_{variant}",
+            )
+            icons.append((code, product, variant, icon))
 
     cell = 190
-    board = Image.new("RGB", (cell * len(icons) + 40, 420), "#1c1c1c")
+    dark = [item for item in icons if item[2] == "dark"]
+    light = [item for item in icons if item[2] == "light"]
+
+    board = Image.new("RGB", (cell * 6 + 40, 760), "#1c1c1c")
     draw = ImageDraw.Draw(board)
-    for index, (code, product, icon) in enumerate(icons):
+    # 深色行（深色背景）
+    for index, (_code, product, _variant, icon) in enumerate(dark):
         x = 40 + index * cell
-        big = icon.resize((150, 150), Image.LANCZOS)
-        board.paste(big, (x, 30), big)
-        draw.text((x, 196), product, font=labelFont, fill=(235, 235, 235))
+        board.paste(icon.resize((150, 150), Image.LANCZOS), (x, 20), icon.resize((150, 150), Image.LANCZOS))
+        draw.text((x, 182), product, font=labelFont, fill=(235, 235, 235))
         for size, offset in ((48, 0), (32, 54), (16, 92)):
-            board.paste(icon.resize((size, size), Image.LANCZOS), (x + offset, 232),
+            board.paste(icon.resize((size, size), Image.LANCZOS), (x + offset, 214),
                         icon.resize((size, size), Image.LANCZOS))
         zoomed = icon.resize((16, 16), Image.LANCZOS).resize((48, 48), Image.NEAREST)
-        board.paste(zoomed, (x + 118, 232), zoomed)
-        draw.text((x, 300), "48   32   16  ←16放大", font=labelFont, fill=(140, 140, 140))
+        board.paste(zoomed, (x + 118, 214), zoomed)
+    draw.text((40, 276), "深色模式（深底亮字）", font=labelFont, fill=(160, 200, 230))
+
+    # 浅色行：单独浅底条，模拟浅色任务栏
+    lightStrip = Image.new("RGB", (cell * 6 + 40, 340), "#f3f3f3")
+    lightDraw = ImageDraw.Draw(lightStrip)
+    for index, (_code, product, _variant, icon) in enumerate(light):
+        x = 40 + index * cell
+        lightStrip.paste(icon.resize((150, 150), Image.LANCZOS), (x, 20), icon.resize((150, 150), Image.LANCZOS))
+        lightDraw.text((x, 182), product, font=labelFont, fill=(40, 40, 40))
+        for size, offset in ((48, 0), (32, 54), (16, 92)):
+            lightStrip.paste(icon.resize((size, size), Image.LANCZOS), (x + offset, 214),
+                             icon.resize((size, size), Image.LANCZOS))
+        zoomed = icon.resize((16, 16), Image.LANCZOS).resize((48, 48), Image.NEAREST)
+        lightStrip.paste(zoomed, (x + 118, 214), zoomed)
+    lightDraw.text((40, 276), "浅色模式（浅底深字）", font=labelFont, fill=(90, 90, 90))
+    board.paste(lightStrip, (0, 320))
+
     board.save(OUT / "产品线全家福.png")
-    print("✓ 产品线全家福")
+    print("✓ 产品线全家福（双主题）")
 
 
 def makeWeightComparison() -> None:
     """对比"轻"与"重"两种处理，说明为什么去掉外框与发光。"""
-    letter, plate, bright = "M", "#0A1A2F", "#4FC3F7"
+    letter, plate, bright = "M", "#12314F", "#6FD3FF"
     light = buildPlateIcon(letter, plate, bright)  # 规范版：无框无光 Semibold
     heavy = buildPlateIcon(letter, plate, bright, glow=True, fontPath=FONT_BOLD)
     # 重版补一个外框
@@ -304,17 +346,36 @@ def rainbowPlate(
     return plate
 
 
-def buildRainbowIcon(letterText: str, plateHex: str, letterHex: str) -> Image.Image:
+def buildRainbowIcon(
+    letterText: str,
+    plateHex: str,
+    letterHex: str,
+    rainbow: dict | None = None,
+    letterRatio: float = LETTER_RATIO,
+) -> Image.Image:
     """
     合成彩虹包裹图标。
 
     :param letterText: 字母
     :param plateHex: 中心底板色
     :param letterHex: 字母色
+    :param rainbow: 彩虹参数（saturation/value/inner/outer），None 时用深色默认值
+    :param letterRatio: 字号比例
     :return: RGBA 图标
     """
-    icon = rainbowPlate(plateHex)
-    icon.alpha_composite(letterLayer(letterText, hexToRgb(letterHex), SIZE))
+    params = dict(RAINBOW_DARK)
+    if rainbow:
+        params.update(rainbow)
+    icon = rainbowPlate(
+        plateHex,
+        saturation=params["saturation"],
+        value=params["value"],
+        innerRatio=params.get("inner", RAINBOW_INNER),
+        outerRatio=params.get("outer", RAINBOW_OUTER),
+    )
+    icon.alpha_composite(
+        letterLayer(letterText, hexToRgb(letterHex), SIZE, ratio=letterRatio)
+    )
     return icon
 
 

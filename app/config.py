@@ -22,7 +22,10 @@ if getattr(__import__("sys"), "frozen", False):
     ASSET_DIR = Path(getattr(__import__("sys"), "_MEIPASS", Path(__file__).parent.parent)) / "assets"
 else:
     ASSET_DIR = Path(__file__).resolve().parent.parent / "assets"
-APP_ICON_PATH = ASSET_DIR / "app.ico"
+APP_ICON_DARK = ASSET_DIR / "app-dark.ico"
+APP_ICON_LIGHT = ASSET_DIR / "app-light.ico"
+# 兼容旧名：默认指向深色版
+APP_ICON_PATH = APP_ICON_DARK
 
 APP_VERSION_TEXT = (
     f"V {APP_VERSION}  D {APP_VERSION_DATE}  "

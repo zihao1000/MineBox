@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from PyQt5.QtCore import QByteArray, QEvent, QModelIndex, QProcess, QSize, Qt, QTimer, QUrl
-from PyQt5.QtGui import QColor, QDesktopServices, QFont, QKeySequence, QPixmap
+from PyQt5.QtGui import QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -2775,6 +2775,7 @@ class MainWindow(QMainWindow):
         themeManager.applyTheme(QApplication.instance(), themeName)
         self._preview.setTheme(themeName)
         self._applyNativeTitleBar()
+        self._applyAppIcon()
         self._model.setTheme(themeName)
         self._nav.setData(
             self._repository.getFolderNodes(),
@@ -3018,6 +3019,7 @@ class MainWindow(QMainWindow):
         """
         super().showEvent(event)
         self._applyNativeTitleBar()
+        self._applyAppIcon()
 
     def closeEvent(self, event) -> None:
         """
@@ -3097,6 +3099,27 @@ class MainWindow(QMainWindow):
             )
         except (AttributeError, OSError):
             logger.debug("设置原生标题栏失败（非 Windows 或系统不支持）")
+
+    def _applyAppIcon(self) -> None:
+        """
+        按当前主题切换应用图标：深色模式用深底图标，浅色模式用浅底图标。
+
+        深底图标放在浅色任务栏/标题栏上会变成一块黑洞，浅底图标放在深色
+        环境里又会发白，因此必须双份并在主题切换时同步（含任务栏按钮）。
+        """
+        path = (
+            appConfig.APP_ICON_DARK
+            if self._isDarkTheme()
+            else appConfig.APP_ICON_LIGHT
+        )
+        if not path.exists():
+            logger.debug("应用图标缺失：%s", path)
+            return
+        icon = QIcon(str(path))
+        self.setWindowIcon(icon)
+        application = QApplication.instance()
+        if application is not None:
+            application.setWindowIcon(icon)
 
     def _isDarkTheme(self) -> bool:
         """
