@@ -1,1 +1,1 @@
-"""SiftBox：app/models 包。"""
+"""MineBox：app/models 包。"""

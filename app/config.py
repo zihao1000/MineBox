@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-APP_NAME = "SiftBox"
+APP_NAME = "MineBox"
 
 # 版本标识：V=标准版本号、D=时间版本号、C=第几次更新、E=版本类型
 APP_VERSION = "1.0"          # V：标准版本号
@@ -156,6 +156,6 @@ def getDefaultLibraryRoot() -> Path:
     """
     返回默认建议的素材库位置。
 
-    :return: 用户文档下的「SiftBox库」目录
+    :return: 用户文档下的「MineBox库」目录
     """
-    return Path.home() / "Documents" / "SiftBox库"
+    return Path.home() / "Documents" / "MineBox库"

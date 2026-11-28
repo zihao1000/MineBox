@@ -1,1 +1,1 @@
-"""SiftBox：app/storage 包。"""
+"""MineBox：app/storage 包。"""

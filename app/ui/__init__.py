@@ -1,1 +1,1 @@
-"""SiftBox：app/ui 包。"""
+"""MineBox：app/ui 包。"""
