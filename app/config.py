@@ -17,6 +17,13 @@ APP_VERSION = "1.0"          # V：标准版本号
 APP_VERSION_DATE = "26.0"    # D：时间版本号
 APP_VERSION_UPDATE = 1       # C：第几次更新
 APP_EDITION = "Basic"        # E：版本类型
+# 资源目录：开发环境取项目根 assets/，打包后取 PyInstaller 的临时解包目录
+if getattr(__import__("sys"), "frozen", False):
+    ASSET_DIR = Path(getattr(__import__("sys"), "_MEIPASS", Path(__file__).parent.parent)) / "assets"
+else:
+    ASSET_DIR = Path(__file__).resolve().parent.parent / "assets"
+APP_ICON_PATH = ASSET_DIR / "app.ico"
+
 APP_VERSION_TEXT = (
     f"V {APP_VERSION}  D {APP_VERSION_DATE}  "
     f"C {APP_VERSION_UPDATE}  E {APP_EDITION}"

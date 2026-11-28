@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import re
 import shutil
 import tempfile
@@ -2773,6 +2774,7 @@ class MainWindow(QMainWindow):
         self._theme = themeName
         themeManager.applyTheme(QApplication.instance(), themeName)
         self._preview.setTheme(themeName)
+        self._applyNativeTitleBar()
         self._model.setTheme(themeName)
         self._nav.setData(
             self._repository.getFolderNodes(),
@@ -3008,6 +3010,15 @@ class MainWindow(QMainWindow):
         self._config["lastView"] = {"type": self._viewMode[0], "payload": self._viewMode[1]}
         saveConfig(self._config)
 
+    def showEvent(self, event) -> None:
+        """
+        窗口首次显示后应用原生标题栏样式（此时 winId 才有效）。
+
+        :param event: 显示事件
+        """
+        super().showEvent(event)
+        self._applyNativeTitleBar()
+
     def closeEvent(self, event) -> None:
         """
         关闭前停止导入线程、落盘并记住窗口状态。
@@ -3061,6 +3072,40 @@ class MainWindow(QMainWindow):
             "← / →　快退 / 快进 5 秒",
         ]
         QMessageBox.information(self, "快捷键", "\n".join(lines))
+
+    def _applyNativeTitleBar(self) -> None:
+        """
+        让 Windows 系统标题栏跟随应用主题。
+
+        应用是深色主题、而系统标题栏默认是浅色时，深色图标在浅色标题栏上
+        像一块黑洞，观感割裂。这里用 DWM 的沉浸式深色模式接口让标题栏同步；
+        非 Windows 或调用失败时静默跳过（不影响功能）。
+        """
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+
+            # DWMWA_USE_IMMERSIVE_DARK_MODE = 20（Win10 2004+ / Win11）
+            dark = 1 if self._isDarkTheme() else 0
+            value = ctypes.c_int(dark)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                int(self.winId()),
+                20,
+                ctypes.byref(value),
+                ctypes.sizeof(value),
+            )
+        except (AttributeError, OSError):
+            logger.debug("设置原生标题栏失败（非 Windows 或系统不支持）")
+
+    def _isDarkTheme(self) -> bool:
+        """
+        当前主题是否解析为深色。
+
+        :return: 深色返回 True
+        """
+        resolved = themeManager.resolveTheme(self._theme)
+        return resolved == themeManager.THEME_DARK
 
     def _onAbout(self) -> None:
         """显示关于信息。"""

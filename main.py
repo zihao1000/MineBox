@@ -14,6 +14,7 @@ import uuid
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 import app.config as appConfig
@@ -201,6 +202,11 @@ def main() -> int:
     application = QApplication(sys.argv)
     application.setStyle("Fusion")
     application.setApplicationName(appConfig.APP_NAME)
+    # 图标必须设在 QApplication 上：仅设窗口图标时任务栏有时仍显示 Qt 默认图标
+    if appConfig.APP_ICON_PATH.exists():
+        application.setWindowIcon(QIcon(str(appConfig.APP_ICON_PATH)))
+    else:
+        logger.warning("应用图标缺失：%s", appConfig.APP_ICON_PATH)
 
     config = loadConfig()
     themeManager.applyTheme(application, str(config.get("theme", themeManager.THEME_SYSTEM)))

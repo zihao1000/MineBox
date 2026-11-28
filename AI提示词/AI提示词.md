@@ -1165,7 +1165,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | 类型标识 | 图标类网格**不画角标**——缩略图本身即可辨识类型，叠徽标反而遮挡主体；类型用文字呈现：平铺 / 内容模式显示「类型 · 大小」行，表格「类型」列用符号 ▶（视频）、♪（音频）、`</>`（代码），图片显示「图片」 |
 | 文件夹图标 | 使用 `QStyle.SP_DirIcon`；展开态用 `SP_DirOpenIcon`；「未分类」使用 `SP_FileDialogDetailedView` 以作区分 |
 | 图标 | 控件图标一律用 `QStyle` 内置图标，不引入外部图标文件；仅**应用/窗口图标** `assets/app.ico` 为唯一外部资源 |
-| 应用图标 | 采用**产品线图标规范**（`assets/productline/ICON_SYSTEM.md`）：深色底板（边缘带**暗彩虹角向渐变包裹**——S=0.62、V=0.30，中心 32% 半径纯底色过渡到 74% 半径；彩虹全产品线一致，作为家族签名）+ 单个亮色字母（Segoe UI Semibold，字号 44%），**无硬描边、无阴影、无发光**；每产品一个色相（底板明度 10–12%、字母 85–95%，对比度 ≥7:1）；字母是唯一变量，产品线扩展只改字母与色值。生成脚本 `scripts/makeIconSystem.py` |
+| 应用图标 | 采用**产品线图标规范**（`assets/productline/ICON_SYSTEM.md`）：深色底板（边缘带**暗彩虹角向渐变包裹**——S=0.62、V=0.30，中心 32% 半径纯底色过渡到 74% 半径；彩虹全产品线一致，作为家族签名）+ 单个亮色字母（Segoe UI Semibold，字号 44%），**无硬描边、无阴影、无发光**；每产品一个色相（底板明度 10–12%、字母 85–95%，对比度 ≥7:1）；字母是唯一变量，产品线扩展只改字母与色值。生成脚本 `scripts/makeIconSystem.py`。图标文件 `assets/app.ico`（16–256 七档），由 `main.py` 在创建 `QApplication` 后调用 `setWindowIcon` 加载（只设窗口图标时任务栏可能仍显示默认图标）。**Windows 原生标题栏必须跟随主题**：深色主题下用 `DwmSetWindowAttribute(hwnd, 20, 1)` 设置沉浸式深色标题栏，否则深色图标在浅色标题栏上像一块黑洞；在 `showEvent` 与主题切换时调用，非 Windows 或调用失败时静默跳过 |
 | 间距 | 区块间距 8px，控件内边距 4px；统一取自 `ui/styles.py` 常量 |
 | 颜色 | **禁止在控件代码中写死色值**，一律从 `ui/themeManager.py` 的当前主题取色 |
 | 时间显示 | 今天 `HH:mm`，本年内 `MM-DD`，跨年 `YYYY-MM-DD` |
