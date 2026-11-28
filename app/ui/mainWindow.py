@@ -217,11 +217,17 @@ class MainWindow(QMainWindow):
         self._nav.tagColorRequested.connect(self._onTagColorRequested)
 
         self._gridView = self._buildGridView()
-        self._gridView.viewport().installEventFilter(self)
+        # 缓存 viewport 引用：事件过滤器里直接用 `is` 比较，
+        # 不要每次事件都调用 viewport()——窗口销毁期间该调用会访问已释放的
+        # C++ 对象，导致无声 abort（退出码 127）。
+        self._gridViewport = self._gridView.viewport()
+        self._gridViewport.installEventFilter(self)
         # 视图在 shortcutOverride 阶段会吃掉空格，这里提前拦截
         self._gridView.installEventFilter(self)
         self._tableView = self._buildTableView()
         self._tableView.installEventFilter(self)
+        self._tableViewport = self._tableView.viewport()
+        self._tableViewport.installEventFilter(self)
 
         self._viewStack = QStackedWidget(self)
         self._viewStack.addWidget(self._gridView)
@@ -538,10 +544,63 @@ class MainWindow(QMainWindow):
             actions.aboutApp.triggered.connect(self._onAbout)
 
         self._registerRatingShortcuts()
+        self._registerGlobalShortcuts()
         self._syncViewActions()
         self._syncSortActions()
         self._styleSplitter()
         self._syncThemeActions()
+
+    def _registerGlobalShortcuts(self) -> None:
+        """
+        注册全局快捷键：`Ctrl+F` 聚焦搜索、`Ctrl+V` 粘贴导入。
+
+        两者都不占用菜单项：搜索框就在顶部一行、粘贴是上下文相关操作，
+        放进菜单反而增加层级。
+        """
+        findShortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        findShortcut.activated.connect(self._focusSearchBox)
+        pasteShortcut = QShortcut(QKeySequence("Ctrl+V"), self)
+        pasteShortcut.activated.connect(self._onPasteImport)
+
+    def _focusSearchBox(self) -> None:
+        """把焦点移到搜索框并全选已有文字（Ctrl+F）。"""
+        box = self._explorerBar.getSearchBox()
+        box.setFocus(Qt.ShortcutFocusReason)
+        box.selectAll()
+
+    def _onPasteImport(self) -> None:
+        """
+        从剪贴板导入（Ctrl+V）：支持复制的文件与复制的图片。
+        """
+        clipboard = QApplication.clipboard()
+        mime = clipboard.mimeData()
+        targets: list[Path] = []
+        temporary: list[Path] = []
+
+        if mime.hasUrls():
+            for url in mime.urls():
+                if url.isLocalFile():
+                    path = Path(url.toLocalFile())
+                    if path.is_dir():
+                        targets.extend(
+                            item for item in path.rglob("*") if item.is_file()
+                        )
+                    elif path.is_file():
+                        targets.append(path)
+        elif mime.hasImage():
+            image = clipboard.image()
+            if not image.isNull():
+                suffix = Path(tempfile.mkdtemp(prefix="paste-")) / "剪贴板图片.png"
+                if image.save(str(suffix), "PNG"):
+                    targets.append(suffix)
+                    temporary.append(suffix)
+
+        if not targets:
+            self.statusBar().showMessage(
+                "剪贴板里没有可导入的文件或图片", styles.STATUS_MESSAGE_MS
+            )
+            return
+        self._startImport(targets, self._currentImportCategory())
 
     def _registerRatingShortcuts(self) -> None:
         """
@@ -713,6 +772,7 @@ class MainWindow(QMainWindow):
                 self._theme,
                 self._savedSearches,
                 self._tagColors,
+                self._repository.getFolderStats(),
             )
             self._nav.selectContext(self._buildNavContext())
         finally:
@@ -1504,8 +1564,11 @@ class MainWindow(QMainWindow):
         viewText = self._describeCurrentView()
         if viewText:
             parts.append(f"当前：{viewText}")
+        if self._searchText.strip():
+            parts.append(f'搜索「{self._searchText.strip()}」')
         if self._condition.isActive():
             parts.append(f"条件 {self._condition.getActiveCount()} 项")
+        parts.append(f"排序：{styles.SORT_LABELS.get(self._sortKey, self._sortKey)}")
         self._statusLabel.setText(" · ".join(parts))
 
     def _describeCurrentView(self) -> str:
@@ -2572,15 +2635,80 @@ class MainWindow(QMainWindow):
         if source is getattr(self, "_gridView", None) and source is not None:
             if source is not None and event.type() == QEvent.Resize:
                 QTimer.singleShot(0, self._updateGridMetrics)
-        if source in (getattr(self, "_gridView", None), getattr(self, "_tableView", None)):
-            if (
-                event.type() == QEvent.KeyPress
-                and event.key() == Qt.Key_Space
-                and self._reviewWindow is None
-            ):
-                self._onReviewMode()
+        if source is None:
+            return super().eventFilter(source, event)
+        gridView = getattr(self, "_gridView", None)
+        tableView = getattr(self, "_tableView", None)
+        watched = (
+            source is gridView
+            or source is tableView
+            or source is getattr(self, "_gridViewport", None)
+            or source is getattr(self, "_tableViewport", None)
+        )
+        if watched:
+            # Ctrl+滚轮：按图标尺寸逐档缩放（等价于在「视图模式」里上下切换）
+            if event.type() == QEvent.Wheel and event.modifiers() & Qt.ControlModifier:
+                self._stepViewScale(1 if event.angleDelta().y() > 0 else -1)
                 return True
+            if event.type() == QEvent.KeyPress:
+                if event.key() == Qt.Key_Space and self._reviewWindow is None:
+                    self._onReviewMode()
+                    return True
+                if self._handleNavigationKey(event):
+                    return True
         return super().eventFilter(source, event)
+
+    def _stepViewScale(self, direction: int) -> None:
+        """
+        Ctrl+滚轮缩放图标：在视图档位间移动。
+
+        :param direction: +1 放大、-1 缩小
+        """
+        order = ["xl", "lg", "grid", "content", "sm", "tiles", "list", "detail"]
+        current = str(self._config.get("viewMode", VIEW_MODE_GRID))
+        if current not in order:
+            current = "grid"
+        target = max(0, min(len(order) - 1, order.index(current) - direction))
+        if order[target] != current:
+            self._setViewMode(order[target])
+
+    def _handleNavigationKey(self, event) -> bool:
+        """
+        键盘导航：Home/End/翻页 + 首字母跳转。
+
+        `QAbstractItemView` 原生支持方向键与 PageUp/PageDown，但 Home/End
+        在图标模式下只到当前行首尾，且没有「按首字符跳转」。这里补齐：
+        Home/End 跳到首/末项，输入字母或数字跳到下一个以该字符开头的素材。
+
+        :param event: 键盘事件
+        :return: 是否已处理
+        """
+        key = event.key()
+        view = self._getActiveView()
+        total = self._model.rowCount()
+        if total <= 0:
+            return False
+        if key in (Qt.Key_Home, Qt.Key_End):
+            target = 0 if key == Qt.Key_Home else total - 1
+            index = self._model.index(target, 0)
+            view.setCurrentIndex(index)
+            view.scrollTo(index, QAbstractItemView.PositionAtCenter)
+            return True
+        text = event.text()
+        if not text or not (text.isalpha() or text.isdigit()):
+            return False
+        prefix = text.lower()
+        currentRow = max(-1, view.currentIndex().row())
+        # 从当前项之后找起，到末尾后回到开头，形成循环
+        for offset in range(1, total + 1):
+            row = (currentRow + offset) % total
+            material = self._model.materialAt(row)
+            if material is not None and material.name.lower().startswith(prefix):
+                index = self._model.index(row, 0)
+                view.setCurrentIndex(index)
+                view.scrollTo(index, QAbstractItemView.PositionAtCenter)
+                return True
+        return False
 
     def _onMaterialsDropped(self, materialIds: list, targetPath: list) -> None:
         """
@@ -2653,6 +2781,7 @@ class MainWindow(QMainWindow):
             themeName,
             self._savedSearches,
             self._tagColors,
+            self._repository.getFolderStats(),
         )
         if persist:
             self._config["theme"] = themeName
@@ -2899,7 +3028,12 @@ class MainWindow(QMainWindow):
             self._worker.cancel()
             self._worker.wait(3000)
 
-        # 后台缺失检查线程必须等它退出，否则窗口销毁后 QThread 仍在跑会 abort
+        # 后台线程必须等它退出，否则窗口销毁后 QThread 仍在跑会 abort（退出码 127）。
+        # 启动时会自动补算图片签名（3000 条约 35 秒），用户很可能在它跑完前关闭窗口。
+        if self._hashWorker is not None and self._hashWorker.isRunning():
+            self._hashWorker.requestInterruption()
+            self._hashWorker.wait(3000)
+        self._hashWorker = None
         if self._missingWorker is not None and self._missingWorker.isRunning():
             self._missingWorker.requestInterruption()
             self._missingWorker.wait(3000)

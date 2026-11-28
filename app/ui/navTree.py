@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetIt
 
 import app.config as appConfig
 from app.models.folderNode import FolderNode
+from app.ui import formats
 
 VIEW_ALL = "all"
 VIEW_KIND = "kind"
@@ -71,6 +72,7 @@ class NavTree(QTreeWidget):
         themeName: str,
         savedSearches: list[dict] | None = None,
         tagColors: dict[str, str] | None = None,
+        folderStats: dict[tuple, tuple[int, int]] | None = None,
     ) -> None:
         """
         重建整棵树并尽量保持原有选中项与勾选状态。
@@ -81,6 +83,7 @@ class NavTree(QTreeWidget):
         :param themeName: 当前主题设置值
         :param savedSearches: 智能集合列表（每项含 name 与条件字典）
         :param tagColors: 标签颜色映射（`标签路径 -> #RRGGBB`）
+        :param folderStats: 分类统计 `{路径元组: (条数, 字节数)}`，用于悬停提示
         """
         previousContext = self.getCurrentContext()
 
@@ -105,7 +108,7 @@ class NavTree(QTreeWidget):
             folderHeader = self._createHeader("文件夹")
             self.addTopLevelItem(folderHeader)
             for node in folderNodes:
-                folderHeader.addChild(self._buildFolderItem(node))
+                folderHeader.addChild(self._buildFolderItem(node, folderStats or {}))
             uncategorized = QTreeWidgetItem([f"{appConfig.UNCATEGORIZED_LABEL}（{uncategorizedCount}）"])
             uncategorized.setData(0, ROLE_CONTEXT, {"type": VIEW_FOLDER, "path": []})
             folderHeader.addChild(uncategorized)
@@ -135,6 +138,23 @@ class NavTree(QTreeWidget):
             self._suppressSignals = False
 
         self._restoreSelection(previousContext)
+
+    def _subtreeBytes(
+        self, path: list[str], folderStats: dict[tuple, tuple[int, int]]
+    ) -> int:
+        """
+        累加某分类及其所有子分类的字节数。
+
+        :param path: 分类路径
+        :param folderStats: `{路径元组: (条数, 字节数)}`
+        :return: 总字节数
+        """
+        prefix = tuple(path)
+        total = 0
+        for key, (_count, byteCount) in folderStats.items():
+            if key[: len(prefix)] == prefix:
+                total += byteCount
+        return total
 
     def _buildTagItems(
         self, tagCounts: list[tuple[str, int]], tagColors: dict[str, str]
@@ -248,11 +268,14 @@ class NavTree(QTreeWidget):
         item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
         return item
 
-    def _buildFolderItem(self, node: FolderNode) -> QTreeWidgetItem:
+    def _buildFolderItem(
+        self, node: FolderNode, folderStats: dict[tuple, tuple[int, int]]
+    ) -> QTreeWidgetItem:
         """
         递归构造文件夹节点。
 
         :param node: 分类树节点
+        :param folderStats: `{路径元组: (条数, 字节数)}`
         :return: 树控件条目
         """
         # 计数显示**直属**素材数：选中父文件夹只看直属素材，
@@ -260,11 +283,19 @@ class NavTree(QTreeWidget):
         item = QTreeWidgetItem([f"{node.name}（{node.directCount}）"])
         item.setData(0, ROLE_CONTEXT, {"type": VIEW_FOLDER, "path": list(node.path)})
         pathText = " / ".join(node.path)
+        directCount, directBytes = folderStats.get(tuple(node.path), (0, 0))
+        subtreeBytes = self._subtreeBytes(node.path, folderStats)
         if node.totalCount != node.directCount:
-            pathText += f"\n直属 {node.directCount} 项 · 含子文件夹 {node.totalCount} 项"
+            pathText += (
+                f"\n直属 {node.directCount} 项 · 含子文件夹 {node.totalCount} 项"
+                f"\n直属体积 {formats.formatSize(directBytes)}"
+                f" · 含子文件夹 {formats.formatSize(subtreeBytes)}"
+            )
+        else:
+            pathText += f"\n{node.directCount} 项 · {formats.formatSize(directBytes)}"
         item.setToolTip(0, pathText)
         for child in node.getSortedChildren():
-            item.addChild(self._buildFolderItem(child))
+            item.addChild(self._buildFolderItem(child, folderStats))
         return item
 
     def _onContextMenuRequested(self, position) -> None:

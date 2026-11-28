@@ -365,6 +365,20 @@ class MaterialRepository:
             if material.isFileKind():
                 material.missing = not self._vault.exists(material.file)
 
+    def getFolderStats(self) -> dict[tuple, tuple[int, int]]:
+        """
+        统计每个分类的素材数量与总体积（一次遍历，O(n)）。
+
+        :return: `{分类路径元组: (条数, 字节数)}`
+        """
+        stats: dict[tuple, list[int]] = {}
+        for material in self._data.materials:
+            key = tuple(material.categoryPath)
+            entry = stats.setdefault(key, [0, 0])
+            entry[0] += 1
+            entry[1] += material.sizeBytes or 0
+        return {key: (value[0], value[1]) for key, value in stats.items()}
+
     def getStatistics(self) -> dict:
         """
         返回状态栏所需的统计信息。

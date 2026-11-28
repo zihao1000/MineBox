@@ -72,4 +72,14 @@ VIEW_MODES = {
 VIEW_MODE_ALIASES = {"list_detail": "detail"}
 
 # 状态栏固定的三个常用视图（与 VIEW_MODES 的键对应）
+SORT_LABELS = {
+    "updated": "最近更新",
+    "name": "名称",
+    "rating": "评分",
+    "usage": "取用次数",
+    "size": "文件大小",
+    "dimension": "图片尺寸",
+    "duration": "时长",
+}
+
 QUICK_VIEW_MODES = ("grid", "list", "detail")
