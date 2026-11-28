@@ -36,12 +36,12 @@ LETTER_RATIO = 0.42
 # 底板刻意比"纯黑"亮一档（明度约 19%），否则图标在深色任务栏里像一块黑洞，
 # 彩虹包裹也完全看不出来（实测 #0A1A2F 时 16px 下彩虹不可见）。
 PRODUCTS_DARK = [
-    ("M", "素材管理器", "#12314F", "#EAF7FF"),
-    ("L", "素材库", "#241A45", "#F0E9FF"),
-    ("S", "工作室", "#123A32", "#E6FFF8"),
-    ("C", "云端", "#3A2210", "#FFF3E0"),
-    ("A", "助手", "#3A1522", "#FFEDF3"),
-    ("R", "审阅", "#1E2732", "#EAF0F6"),
+    ("M", "素材管理器", "#12314F", "#5EC8F5"),
+    ("L", "素材库", "#241A45", "#B39DDB"),
+    ("S", "工作室", "#123A32", "#4DD0B1"),
+    ("C", "云端", "#3A2210", "#FFB74D"),
+    ("A", "助手", "#3A1522", "#FF80AB"),
+    ("R", "审阅", "#1E2732", "#B0BEC5"),
 ]
 
 # 浅色模式：(代号, 产品名, 底板色, 字母色)
@@ -56,7 +56,7 @@ PRODUCTS_LIGHT = [
 ]
 
 # 彩虹包裹参数：深色模式要更亮一些才看得见；浅色模式要更淡，否则刺眼
-RAINBOW_DARK = {"saturation": 0.70, "value": 0.44, "inner": 0.42, "outer": 0.96}
+RAINBOW_DARK = {"saturation": 0.72, "value": 0.46, "width": 0.135}
 RAINBOW_LIGHT = {"saturation": 0.58, "value": 0.92, "inner": 0.42, "outer": 0.86}
 
 
@@ -324,43 +324,61 @@ def _hsvToRgbArray(hue: np.ndarray, saturation: float, value: float) -> np.ndarr
     return (rgb * 255).astype(np.uint8)
 
 
+def edgeDistanceField(size: int = SIZE, cornerRatio: float = CORNER_RATIO) -> np.ndarray:
+    """
+    每个像素到圆角矩形边界的距离（内部为正）。
+
+    上一版把彩虹范围写成「到中心距离 / inner–outer」是错的：圆角方形边缘到
+    中心只有 0.5–0.7 个边长，而 outer 设成 0.96 → 边缘混合系数仅 15%–53%，
+    彩虹被稀释到几乎不可见。改用**到边缘的距离**后，边缘系数恒为 1。
+
+    :param size: 边长
+    :param cornerRatio: 圆角比例
+    :return: 距离数组（像素）
+    """
+    radius = size * cornerRatio
+    halfWidth = size / 2 - radius
+    halfHeight = size / 2 - radius
+    coords = np.arange(size)
+    xx, yy = np.meshgrid(coords, coords)
+    qx = np.abs(xx - size / 2) - halfWidth
+    qy = np.abs(yy - size / 2) - halfHeight
+    outside = np.sqrt(np.maximum(qx, 0) ** 2 + np.maximum(qy, 0) ** 2) + np.minimum(
+        np.maximum(qx, qy), 0
+    )
+    return radius - outside
+
+
 def rainbowPlate(
     plateHex: str,
-    saturation: float = RAINBOW_SATURATION,
-    value: float = RAINBOW_VALUE,
-    innerRatio: float = RAINBOW_INNER,
-    outerRatio: float = RAINBOW_OUTER,
+    saturation: float = 0.72,
+    value: float = 0.46,
+    widthRatio: float = 0.135,
     rotateDeg: float = 0.0,
 ) -> Image.Image:
     """
-    生成"深色中心 + 暗彩虹边缘"底板（产品线的统一签名）。
+    生成"深色中心 + 外边缘彩虹环"底板。
 
     :param plateHex: 中心底板色
     :param saturation: 彩虹饱和度
     :param value: 彩虹明度
-    :param innerRatio: 纯底板色半径占比
-    :param outerRatio: 彩虹完全生效的半径占比
+    :param widthRatio: 彩环宽度占边长比例
     :param rotateDeg: 彩虹起始角度
     :return: RGBA 底板
     """
     center = np.array(hexToRgb(plateHex), dtype=np.float32)
-    yy, xx = np.mgrid[0:SIZE, 0:SIZE]
-    dx = xx - SIZE / 2
-    dy = yy - SIZE / 2
-    angle = np.arctan2(dy, dx) / (2 * np.pi) - rotateDeg / 360.0
+    coords = np.arange(SIZE)
+    xx, yy = np.meshgrid(coords, coords)
+    angle = np.arctan2(yy - SIZE / 2, xx - SIZE / 2) / (2 * np.pi) - rotateDeg / 360.0
     rainbow = _hsvToRgbArray(angle % 1.0, saturation, value).astype(np.float32)
-    distance = np.sqrt(dx ** 2 + dy ** 2)
-    t = np.clip((distance - SIZE * innerRatio) / (SIZE * (outerRatio - innerRatio)), 0, 1)
-    # smoothstep：线性混合在视觉上会出现一条生硬的"色带边界"，
-    # 平滑曲线让渐变过渡自然，这是"高级感"的关键细节之一
+
+    distance = edgeDistanceField()
+    t = np.clip(1.0 - distance / (SIZE * widthRatio), 0, 1)
     t = (t * t * (3 - 2 * t))[..., None]
     blended = center[None, None, :] * (1 - t) + rainbow * t
+
     plate = Image.fromarray(blended.astype(np.uint8), "RGB").convert("RGBA")
-    mask = Image.new("L", (SIZE, SIZE), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        [0, 0, SIZE - 1, SIZE - 1], radius=int(SIZE * CORNER_RATIO), fill=255
-    )
-    plate.putalpha(mask)
+    plate.putalpha(squircleMask(SIZE))
     return plate
 
 
@@ -388,8 +406,7 @@ def buildRainbowIcon(
         plateHex,
         saturation=params["saturation"],
         value=params["value"],
-        innerRatio=params.get("inner", RAINBOW_INNER),
-        outerRatio=params.get("outer", RAINBOW_OUTER),
+        widthRatio=params.get("width", 0.135),
     )
     icon.alpha_composite(
         letterLayer(letterText, hexToRgb(letterHex), SIZE, ratio=letterRatio)
