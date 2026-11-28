@@ -32,34 +32,40 @@ FONT_BOLD = "C:/Windows/Fonts/segoeuib.ttf"
 CORNER_RATIO = 0.2225
 LETTER_RATIO = 0.42
 
-# 深色模式：(代号, 产品名, 底板色, 字母色)
-# 底板刻意比"纯黑"亮一档（明度约 19%），否则图标在深色任务栏里像一块黑洞，
-# 彩虹包裹也完全看不出来（实测 #0A1A2F 时 16px 下彩虹不可见）。
+# 深色模式：统一蓝系邻近色作为家族签名（各产品只改底板色与字母色）
 PRODUCTS_DARK = [
-    ("M", "素材管理器", "#12314F", "#5EC8F5"),
-    ("L", "素材库", "#241A45", "#B39DDB"),
-    ("S", "工作室", "#123A32", "#4DD0B1"),
-    ("C", "云端", "#3A2210", "#FFB74D"),
-    ("A", "助手", "#3A1522", "#FF80AB"),
-    ("R", "审阅", "#1E2732", "#B0BEC5"),
+    {"code": "M", "name": "素材管理器", "plate": "#12314F", "letter": "#5EC8F5"},
+    {"code": "L", "name": "素材库", "plate": "#241A45", "letter": "#B39DDB"},
+    {"code": "S", "name": "工作室", "plate": "#123A32", "letter": "#4DD0B1"},
+    {"code": "C", "name": "云端", "plate": "#3A2210", "letter": "#FFB74D"},
+    {"code": "A", "name": "助手", "plate": "#3A1522", "letter": "#FF80AB"},
+    {"code": "R", "name": "审阅", "plate": "#1E2732", "letter": "#B0BEC5"},
 ]
 
-# 浅色模式：(代号, 产品名, 底板色, 字母色)
-# 浅底 + 深字母；底板带轻微色相，避免纯白在浅色任务栏上"消失"。
+# 浅色模式：彩虹**跟随各产品自身色相**（hueStart/hueSpan 逐个给出）。
+# 浅底上彩虹本就比深底醒目，若统一用蓝系，橙/粉产品的边缘会与字母色冲突；
+# 跟随产品色相后每个图标内部才协调。span 取 60°（比深色的 100° 窄），
+# 避免浅底上出现"糖果色边框"。
 PRODUCTS_LIGHT = [
-    ("M", "素材管理器", "#E9F2FB", "#0F5C8C"),
-    ("L", "素材库", "#EFEAF9", "#4B2E8F"),
-    ("S", "工作室", "#E3F5F0", "#0E6B57"),
-    ("C", "云端", "#FCEFE0", "#96500B"),
-    ("A", "助手", "#FBE9EF", "#9B2350"),
-    ("R", "审阅", "#EDF1F5", "#334455"),
+    {"code": "M", "name": "素材管理器", "plate": "#E9F2FB", "letter": "#0F5C8C",
+     "hueStart": 168, "hueSpan": 60, "saturation": 0.40},
+    {"code": "L", "name": "素材库", "plate": "#EFEAF9", "letter": "#4B2E8F",
+     "hueStart": 231, "hueSpan": 60, "saturation": 0.36},
+    {"code": "S", "name": "工作室", "plate": "#E3F5F0", "letter": "#0E6B57",
+     "hueStart": 136, "hueSpan": 60, "saturation": 0.34},
+    {"code": "C", "name": "云端", "plate": "#FCEFE0", "letter": "#96500B",
+     "hueStart": 6, "hueSpan": 60, "saturation": 0.42},
+    {"code": "A", "name": "助手", "plate": "#FBE9EF", "letter": "#9B2350",
+     "hueStart": 310, "hueSpan": 60, "saturation": 0.34},
+    {"code": "R", "name": "审阅", "plate": "#EDF1F5", "letter": "#334455",
+     "hueStart": 200, "hueSpan": 50, "saturation": 0.14},
 ]
 
 # 彩虹包裹参数：深色模式要更亮一些才看得见；浅色模式要更淡，否则刺眼
 RAINBOW_DARK = {"saturation": 0.72, "value": 0.42, "core": 0.050, "fade": 0.42, "mix": 0.08,
-                "hueStart": 160, "hueSpan": 100}
+                "hueSpan": 100}
 RAINBOW_LIGHT = {"saturation": 0.40, "value": 0.98, "core": 0.045, "fade": 0.24, "mix": 0.015,
-                 "hueStart": 175, "hueSpan": 70}
+                 "hueSpan": 70}
 
 
 def hexToRgb(text: str) -> tuple[int, int, int]:
@@ -71,6 +77,36 @@ def hexToRgb(text: str) -> tuple[int, int, int]:
     """
     text = text.lstrip("#")
     return tuple(int(text[index:index + 2], 16) for index in (0, 2, 4))
+
+
+def hueOf(hexText: str) -> float:
+    """
+    取颜色的色相（度）。
+
+    :param hexText: 形如 "#5EC8F5"
+    :return: 0–360
+    """
+    import colorsys
+
+    red, green, blue = (channel / 255.0 for channel in hexToRgb(hexText))
+    hue, _saturation, _value = colorsys.rgb_to_hsv(red, green, blue)
+    return hue * 360.0
+
+
+def analogousRange(letterHex: str, spanDeg: float) -> tuple[float, float]:
+    """
+    以产品字母色为中心，向两侧各取 spanDeg/2 得到邻近色区间。
+
+    三角波映射在 0° 方向取区间起点、在 180° 方向取区间终点，
+    因此把起点设为“产品色相 − 跨度/2”，产品色相正好落在区间正中，
+    整套彩虹围绕产品色展开（每个产品因此拥有匹配自身色相的边缘）。
+
+    :param letterHex: 产品字母色
+    :param spanDeg: 色相跨度（度）
+    :return: (起点, 跨度)
+    """
+    start = (hueOf(letterHex) - spanDeg / 2.0) % 360.0
+    return start, spanDeg
 
 
 def softPlate(
@@ -200,16 +236,21 @@ def makeProductLine() -> None:
     """生成产品线全部图标与全家福。"""
     labelFont = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 18)
     icons = []
-    for variant, source, rainbow in (
+    for variant, source, baseRainbow in (
         ("dark", PRODUCTS_DARK, RAINBOW_DARK),
         ("light", PRODUCTS_LIGHT, RAINBOW_LIGHT),
     ):
-        for code, product, plateHex, letterHex in source:
+        for entry in source:
+            params = dict(baseRainbow)
+            # 浅色版的色相跟随产品自身；未给出的保持统一主题色
+            for key in ("hueStart", "hueSpan", "saturation"):
+                if key in entry:
+                    params[key] = entry[key]
             icon = export(
-                buildRainbowIcon(code, plateHex, letterHex, rainbow),
-                f"{code}_{product}_{variant}",
+                buildRainbowIcon(entry["code"], entry["plate"], entry["letter"], params),
+                f"{entry['code']}_{entry['name']}_{variant}",
             )
-            icons.append((code, product, variant, icon))
+            icons.append((entry["code"], entry["name"], variant, icon))
 
     cell = 190
     dark = [item for item in icons if item[2] == "dark"]
@@ -424,6 +465,8 @@ def buildRainbowIcon(
     params = dict(RAINBOW_DARK)
     if rainbow:
         params.update(rainbow)
+    # 色相区间跟随本产品的字母色（每个产品拥有匹配自身色相的边缘彩虹）
+    hueStart, hueSpan = analogousRange(letterHex, float(params.get("hueSpan", 100)))
     icon = rainbowPlate(
         plateHex,
         saturation=params["saturation"],
@@ -431,8 +474,8 @@ def buildRainbowIcon(
         coreWidth=params.get("core", 0.05),
         fadeEnd=params.get("fade", 0.42),
         centerMix=params.get("mix", 0.08),
-        hueStartDeg=float(params.get("hueStart", 160)),
-        hueSpanDeg=float(params.get("hueSpan", 100)),
+        hueStartDeg=hueStart,
+        hueSpanDeg=hueSpan,
     )
     icon.alpha_composite(
         letterLayer(letterText, hexToRgb(letterHex), SIZE, ratio=letterRatio)
