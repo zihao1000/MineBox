@@ -56,8 +56,10 @@ PRODUCTS_LIGHT = [
 ]
 
 # 彩虹包裹参数：深色模式要更亮一些才看得见；浅色模式要更淡，否则刺眼
-RAINBOW_DARK = {"saturation": 0.72, "value": 0.42, "core": 0.050, "fade": 0.42, "mix": 0.08}
-RAINBOW_LIGHT = {"saturation": 0.40, "value": 0.98, "core": 0.045, "fade": 0.24, "mix": 0.015}
+RAINBOW_DARK = {"saturation": 0.72, "value": 0.42, "core": 0.050, "fade": 0.42, "mix": 0.08,
+                "hueStart": 160, "hueSpan": 100}
+RAINBOW_LIGHT = {"saturation": 0.40, "value": 0.98, "core": 0.045, "fade": 0.24, "mix": 0.015,
+                 "hueStart": 175, "hueSpan": 70}
 
 
 def hexToRgb(text: str) -> tuple[int, int, int]:
@@ -357,6 +359,8 @@ def rainbowPlate(
     fadeEnd: float = 0.42,
     centerMix: float = 0.08,
     rotateDeg: float = 0.0,
+    hueStartDeg: float = 160.0,
+    hueSpanDeg: float = 100.0,
 ) -> Image.Image:
     """
     生成"边缘饱和彩虹 → 向内渐隐 → 中心保留一丝色相"的底板。
@@ -381,7 +385,12 @@ def rainbowPlate(
     coords = np.arange(SIZE)
     xx, yy = np.meshgrid(coords, coords)
     angle = np.arctan2(yy - SIZE / 2, xx - SIZE / 2) / (2 * np.pi) - rotateDeg / 360.0
-    rainbow = _hsvToRgbArray(angle % 1.0, saturation, value).astype(np.float32)
+    position = angle % 1.0
+    # 邻近色必须用「往返」而非「单向循环」：360° 时首尾同色相可自然闭合，
+    # 但 100° 跨度下末端与起始色相差异明显，单向映射会在 0° 处留下断层。
+    triangle = 1.0 - np.abs(2.0 * position - 1.0)
+    hue = (hueStartDeg / 360.0 + triangle * (hueSpanDeg / 360.0)) % 1.0
+    rainbow = _hsvToRgbArray(hue, saturation, value).astype(np.float32)
 
     distance = edgeDistanceField()
     span = max(1e-6, SIZE * (fadeEnd - coreWidth))
@@ -422,6 +431,8 @@ def buildRainbowIcon(
         coreWidth=params.get("core", 0.05),
         fadeEnd=params.get("fade", 0.42),
         centerMix=params.get("mix", 0.08),
+        hueStartDeg=float(params.get("hueStart", 160)),
+        hueSpanDeg=float(params.get("hueSpan", 100)),
     )
     icon.alpha_composite(
         letterLayer(letterText, hexToRgb(letterHex), SIZE, ratio=letterRatio)
