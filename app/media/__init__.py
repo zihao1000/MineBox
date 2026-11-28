@@ -1,1 +1,1 @@
-"""素材管理器：app/media 包。"""
+"""AssetBox：app/media 包。"""

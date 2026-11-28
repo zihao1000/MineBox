@@ -1,1 +1,1 @@
-"""素材管理器：app/models 包。"""
+"""AssetBox：app/models 包。"""

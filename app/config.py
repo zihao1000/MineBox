@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-APP_NAME = "素材管理器"
+APP_NAME = "AssetBox"
 
 # 版本标识：V=标准版本号、D=时间版本号、C=第几次更新、E=版本类型
 APP_VERSION = "1.0"          # V：标准版本号
@@ -35,6 +35,9 @@ APP_VERSION_TEXT = (
 SCHEMA_VERSION = 1
 LIBRARY_FILENAME = "library.json"
 LOG_FILENAME = "app.log"
+# 配置目录名**不要**随产品英文名改动：%APPDATA%\素材管理器\ 下已有用户配置
+# （主题、窗格布局、最近库、评分快捷键等），改名等于让所有用户配置归零。
+# 如需迁移，必须先写迁移逻辑，而不是直接改这个常量。
 CONFIG_DIR_NAME = "素材管理器"
 CONFIG_FILENAME = "config.json"
 
@@ -153,6 +156,6 @@ def getDefaultLibraryRoot() -> Path:
     """
     返回默认建议的素材库位置。
 
-    :return: 用户文档下的「素材管理器库」目录
+    :return: 用户文档下的「AssetBox库」目录
     """
-    return Path.home() / "Documents" / "素材管理器库"
+    return Path.home() / "Documents" / "AssetBox库"

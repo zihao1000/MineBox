@@ -1,1 +1,1 @@
-"""素材管理器：app/ui 包。"""
+"""AssetBox：app/ui 包。"""

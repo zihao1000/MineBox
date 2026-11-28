@@ -1,1 +1,1 @@
-"""素材管理器：app/storage 包。"""
+"""AssetBox：app/storage 包。"""
