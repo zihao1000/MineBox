@@ -31,14 +31,15 @@ FONT_BOLD = "C:/Windows/Fonts/segoeuib.ttf"
 CORNER_RATIO = 0.2225
 LETTER_RATIO = 0.44
 
-# (代号, 产品名, 底板色, 字母色)
+# (代号, 产品名, 底板色, 字母色, 包裹色)
+# 包裹色规则：与底板同色相，明度约为底板的 1.8–2.2 倍（"比较暗的彩色"）
 PRODUCTS = [
-    ("M", "素材管理器", "#0A1A2F", "#4FC3F7"),
-    ("L", "素材库", "#171029", "#B39DDB"),
-    ("S", "工作室", "#08211D", "#4DD0B1"),
-    ("C", "云端", "#2A1706", "#FFB74D"),
-    ("A", "助手", "#2A0F18", "#FF80AB"),
-    ("R", "审阅", "#12181F", "#B0BEC5"),
+    ("M", "素材管理器", "#0A1A2F", "#4FC3F7", "#12304F"),
+    ("L", "素材库", "#171029", "#B39DDB", "#2A1A4A"),
+    ("S", "工作室", "#08211D", "#4DD0B1", "#0F3A31"),
+    ("C", "云端", "#2A1706", "#FFB74D", "#4A280B"),
+    ("A", "助手", "#2A0F18", "#FF80AB", "#4A1B2B"),
+    ("R", "审阅", "#12181F", "#B0BEC5", "#222C36"),
 ]
 
 
@@ -53,21 +54,36 @@ def hexToRgb(text: str) -> tuple[int, int, int]:
     return tuple(int(text[index:index + 2], 16) for index in (0, 2, 4))
 
 
-def softPlate(color: tuple[int, int, int], size: int = SIZE) -> Image.Image:
+def softPlate(
+    color: tuple[int, int, int],
+    size: int = SIZE,
+    wrapColor: tuple[int, int, int] | None = None,
+) -> Image.Image:
     """
-    生成底板：纯色 + 极轻的顶部提亮（4% 以内，几乎察觉不到）。
+    生成底板：中心纯色，边缘向"暗彩色"径向过渡形成包裹层。
 
-    :param color: 底板颜色
+    为什么用径向渐变而不是描边：实测细描边在 16px 下会糊成硬边，
+    径向过渡没有硬边、缩小时只表现为"边缘偏亮"，既满足"包裹一层
+    暗彩色"的诉求，又不失轻量（对比图 H1/H2/H3 已验证）。
+
+    :param color: 中心底板颜色
     :param size: 边长
+    :param wrapColor: 边缘包裹颜色（暗彩色）；None 时不做包裹
     :return: RGBA 底板
     """
-    top = tuple(min(255, int(channel * 1.35)) for channel in color)
-    t = np.linspace(0, 1, size)[:, None]
-    column = np.array(top, dtype=float)[None, :] * (1 - t) + np.array(color, dtype=float)[None, :] * t
-    # 用 0.35 的系数把提亮压到很轻，避免"渐变感"
-    base = np.array(color, dtype=float)[None, :]
-    column = base * 0.94 + column * 0.06
-    array = np.repeat(column[:, None, :], size, axis=1).astype(np.uint8)
+    center = np.array(color, dtype=float)
+    if wrapColor is None:
+        array = np.repeat(center[None, None, :], size, axis=0)
+        array = np.repeat(array, size, axis=1).astype(np.uint8)
+    else:
+        edge = np.array(wrapColor, dtype=float)
+        yy, xx = np.mgrid[0:size, 0:size]
+        distance = np.sqrt((xx - size / 2) ** 2 + (yy - size / 2) ** 2)
+        innerRadius = size * 0.30
+        outerRadius = size * 0.72
+        t = np.clip((distance - innerRadius) / (outerRadius - innerRadius), 0, 1)[..., None]
+        array = (center[None, None, :] * (1 - t) + edge[None, None, :] * t).astype(np.uint8)
+
     plate = Image.fromarray(array, "RGB").convert("RGBA")
     mask = Image.new("L", (size, size), 0)
     ImageDraw.Draw(mask).rounded_rectangle(
@@ -110,7 +126,7 @@ def letterLayer(
 
 def buildPlateIcon(
     letter: str, plateHex: str, letterHex: str, glow: bool = False,
-    fontPath: str = FONT_SEMIBOLD,
+    fontPath: str = FONT_SEMIBOLD, wrapHex: str | None = None,
 ) -> Image.Image:
     """
     合成标准产品图标。
@@ -122,7 +138,8 @@ def buildPlateIcon(
     :param fontPath: 字体
     :return: RGBA 图标
     """
-    icon = softPlate(hexToRgb(plateHex))
+    wrapColor = hexToRgb(wrapHex) if wrapHex else None
+    icon = softPlate(hexToRgb(plateHex), wrapColor=wrapColor)
     icon.alpha_composite(
         letterLayer(letter, hexToRgb(letterHex), glow=glow, fontPath=fontPath)
     )
@@ -150,8 +167,11 @@ def makeProductLine() -> None:
     """生成产品线全部图标与全家福。"""
     labelFont = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 18)
     icons = []
-    for code, product, plateHex, letterHex in PRODUCTS:
-        icon = export(buildPlateIcon(code, plateHex, letterHex), f"{code}_{product}")
+    for code, product, plateHex, letterHex, wrapHex in PRODUCTS:
+        icon = export(
+            buildPlateIcon(code, plateHex, letterHex, wrapHex=wrapHex),
+            f"{code}_{product}",
+        )
         icons.append((code, product, icon))
 
     cell = 190

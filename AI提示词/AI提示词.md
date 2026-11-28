@@ -1165,7 +1165,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | 类型标识 | 图标类网格**不画角标**——缩略图本身即可辨识类型，叠徽标反而遮挡主体；类型用文字呈现：平铺 / 内容模式显示「类型 · 大小」行，表格「类型」列用符号 ▶（视频）、♪（音频）、`</>`（代码），图片显示「图片」 |
 | 文件夹图标 | 使用 `QStyle.SP_DirIcon`；展开态用 `SP_DirOpenIcon`；「未分类」使用 `SP_FileDialogDetailedView` 以作区分 |
 | 图标 | 控件图标一律用 `QStyle` 内置图标，不引入外部图标文件；仅**应用/窗口图标** `assets/app.ico` 为唯一外部资源 |
-| 应用图标 | 采用**产品线图标规范**（`assets/productline/ICON_SYSTEM.md`）：深色底板 + 单个亮色字母（Segoe UI Semibold，字号 44%），**无外框、无阴影、无发光**；每产品一个色相（底板明度 10–12%、字母 85–95%，对比度 ≥7:1）；字母是唯一变量，产品线扩展只改字母与色值。生成脚本 `scripts/makeIconSystem.py` |
+| 应用图标 | 采用**产品线图标规范**（`assets/productline/ICON_SYSTEM.md`）：深色底板（边缘带**暗彩色径向包裹**——同色相、明度约底板 1.8–2.2 倍）+ 单个亮色字母（Segoe UI Semibold，字号 44%），**无硬描边、无阴影、无发光**；每产品一个色相（底板明度 10–12%、字母 85–95%，对比度 ≥7:1）；字母是唯一变量，产品线扩展只改字母与色值。生成脚本 `scripts/makeIconSystem.py` |
 | 间距 | 区块间距 8px，控件内边距 4px；统一取自 `ui/styles.py` 常量 |
 | 颜色 | **禁止在控件代码中写死色值**，一律从 `ui/themeManager.py` 的当前主题取色 |
 | 时间显示 | 今天 `HH:mm`，本年内 `MM-DD`，跨年 `YYYY-MM-DD` |
