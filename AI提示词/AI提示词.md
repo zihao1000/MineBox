@@ -465,6 +465,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | `favorite` | bool | 是 | 默认 `false` | 收藏标记 |
 | `rating` | int | 是 | 0–5，默认 0 | 评分；预览区可点星修改，不刷新 `updatedAt` |
 | `flag` | str | 否 | `pick` \| `reject` \| 空 | 阅览标记；阅览模式下 P/X/U 修改，不刷新 `updatedAt` |
+| `signature` | str | 否 | 空 \| 384 位十六进制 | 8×8 RGB 缩略签名（192 字节转 hex）；用于重复图片查找，空表示未计算；不参与排序与检索 |
 | `source` | str | 否 | ≤200 字符 | 来源：网址、项目名或拍摄地点 |
 | `author` | str | 否 | ≤40 字符 | 作者 / 创作者 |
 | `note` | str | 否 | ≤200 字符 | 用途备注，不参与检索 |
@@ -911,12 +912,12 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 
 | 项目 | 约束 |
 | --- | --- |
-| 配置项（`config.json` 新增） | `recentLibraries`：最近 8 个库路径（字符串数组，最新在前）；`tagColors`：标签颜色映射 `{\"标签路径\": \"#RRGGBB\"}`。两者均由窗口启动时读入、变更后立即 `saveConfig` |
+| 配置项（`config.json`） | **界面**：`theme`、`fontSize`、`thumbSize`、`viewMode`、`lastView`、`lastFolder`、`sortKey`、`showPreview`、`windowGeometry`、`dockState`、`panels`、`previewSplit`、`splitterSizes`（已弃用，仅兼容读取）；**行为**：`libraryRoot`、`recentLibraries`（最近 8 个）、`defaultImportCategory`、`maxFileSize`、`backupCount`、`seekPreview`、`playbackRate`、`volume`、`playbackPositions`；**扩展**：`savedSearches`、`tagColors`、`similarThreshold`。启动时读入，变更后经 `saveConfig` 落盘 |
 | 图片重复判定 | **8×8 签名只能粗筛，不能定论**：实测它对「同风格不同素材」误报 36%，即便加颜色哈希仍 22%。真正的判定必须在 **256×256** 上做：同图重压缩 MAE 0.63 / 差异像素 0.0%，同图轻度缩放 0.19 / 0.5%，而同建筑不同角落 1.15 / 1.0%、同款不同按钮 1.12 / 5.3% —— 只要同时约束「MAE ≤ 0.7」与「差异像素 ≤ 0.8%」即可分开。即便这样，**动画相邻帧与同贴图不同物品仍无法区分**（像素级确实相同），功能定位为「找拷贝」并要求人工核对。另：文件名相似度不可用——本库同系列命名高度同构（不同素材 0.60–0.92，真重复 0.80–1.00，区间重叠） |
 | 同图不同格式的取舍 | **像素完全一致时保留体积最小者**，不要按体积降序——实测「野火.png 262 KB」与「Wildfire.jpg 50 KB」在 1250×733 上**逐像素完全相同**（MAE 0.000、最大差 0），体积差 5 倍纯粹来自编码方式（该图大面积平滑暗部，PNG 无损压缩效率低、JPEG 高效）。按体积降序保留 PNG 等于白占 212 KB 且无任何画质收益。仅当组内存在真实画质差异（MAE > 0.01）时，才按分辨率/体积降序保留信息最多者 |
 | 库文件写盘 | **必须在后台线程完成**：大库（3000+ 条、索引 2.5 MB）在 Windows 上 `fsync` 会被安全软件扫描拖到 4–5 秒，备份复制另占 0.8 秒；留在主线程会让每次改评分、拖分类都卡界面。实现为 `SaveWorker`：主线程只调 `buildPayload`（`toDict()` 快照，约 5 ms），序列化/备份/`fsync`/替换/轮转在子线程；**连续小改动（评分、收藏）用 `_scheduleStorageSave` 防抖 1.2 秒合并**；关闭窗口与切换库前必须 `_flushSaves()` 等待写完 |
 | 已知限制 | IconMode 在**全选 3000+ 项**状态下滚动会比无选中状态慢（Qt 选中态内部开销，实测 14 次 300px 跳转 3.4s vs 0.4s）；单项滚动与真实滚轮操作不受影响，不作为缺陷处理 |
-| 常量清单（代码为准） | 缩略图 `THUMB_MAX_EDGE=320`、`THUMB_QUALITY=82`；图标内存预算 `styles.ICON_CACHE_BUDGET_BYTES=64MB`；图标磁盘缓存 `ICON_CACHE_MAX_BYTES=200MB`、`ICON_CACHE_WRITE_BATCH=8`、`ICON_CACHE_FLUSH_MS=30`；多选预览 `MULTI_PREVIEW_LIMIT=300`、`MULTI_THUMB_SIZE=96`、`MULTI_ICON_BATCH=12`、`MULTI_ICON_INTERVAL_MS=24`；搜索防抖 `SEARCH_DEBOUNCE_MS=300`；选择节流 `SELECTION_THROTTLE_MS=100`、缓存 `SELECTION_CACHE_MS=250`；阅览放大镜 `MAGNIFIER_SIZE=300`（90–420 可调）、`MAGNIFIER_ZOOM=2`（1–8 可调）、整图缩放 `FIT_WHEEL_STEP=0.25`。**改这些值必须同步本节** |
+| 常量清单（代码为准） | **输入与容量**：`MAX_FILE_SIZE=1GB`、`MAX_BACKUP_COUNT=10`、`MAX_CORRUPT_COUNT=5`、`MAX_NAME_LENGTH=120`、`MAX_CATEGORY_SEGMENT=20`、`MAX_TAG_LENGTH=20`、`MAX_NOTE_LENGTH=200`、`MAX_CODE_LENGTH=100000`；**缩略图**：`THUMB_MAX_EDGE=320`、`THUMB_QUALITY=82`；**图标内存缓存**：`styles.ICON_CACHE_BUDGET_BYTES=64MB`、`ICON_CACHE_LIMIT=200`、`ICON_BATCH_SIZE=4`、`ICON_FLUSH_INTERVAL_MS=120`；**图标磁盘缓存**：`ICON_CACHE_MAX_BYTES=200MB`、`ICON_CACHE_WRITE_BATCH=8`、`ICON_CACHE_FLUSH_MS=30`、`ICON_CACHE_QUEUE_LIMIT=800`；**多选预览**：`MULTI_PREVIEW_LIMIT=300`、`MULTI_THUMB_SIZE=96`、`MULTI_ICON_BATCH=12`、`MULTI_ICON_INTERVAL_MS=24`；**交互节流**：`SEARCH_DEBOUNCE_MS=300`、`SELECTION_THROTTLE_MS=100`、`SELECTION_CACHE_MS=250`、`SEARCH_BOX_WIDTH=220`；**重复判定**：`PRECISE_MAE=0.7`、`PRECISE_CHANGED_PERCENT=0.8`、`PRECISE_SIZE=(256,256)`；**阅览**：`MAGNIFIER_SIZE=300`（`MAGNIFIER_MIN_SIZE=90`–`MAGNIFIER_MAX_SIZE=420`）、`MAGNIFIER_ZOOM=2`、`FIT_MIN_SCALE=1.0`、`FIT_MAX_SCALE=8.0`、`FIT_WHEEL_STEP=0.25`。**改这些值必须同步本节** |
 | 图标缓存 | 按**像素内存预算**淘汰（`ICON_CACHE_BUDGET_BYTES = 64 MB`，按最大尺寸 ARGB 估算），不按条数——条数反映不了真实占用，大图标下一张 ~190KB、小图标下同张数只 ~30KB |
 | 缩略图刷新 | 批量加载完成后**只对本批行**发 `dataChanged`，不得广播整个缩略图列——视图会把所有可见行重查一遍图标，滚动时白耗 CPU |
 | 大库全选 | 数千项全选**不得同步构建全部预览条目**：多选预览最多 `MULTI_PREVIEW_LIMIT = 300` 项，缩略图由 24ms 定时器分批解码填充；`selectionChanged` 经 100ms 单次定时器节流合并；选中数带 250ms 缓存（`currentChanged` 与 `selectionChanged` 会连着触发） |
@@ -1141,10 +1142,17 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | `Ctrl+A` | 全选当前视图内的素材 |
 | `F2` | 编辑选中素材的元信息 / 重命名文件夹 |
 | `Delete` | 删除选中素材或文件夹（需确认） |
-| `Space` | 播放 / 暂停当前音视频 |
+| `Space` | **按焦点分流**：焦点在素材区 → 进入阅览模式；焦点在预览区 → 播放 / 暂停（不得绑到 QAction 快捷键） |
 | `Ctrl+Shift+1..8` | 依次切换八种视图（超大 / 大 / 中 / 小图标、列表、详细信息、平铺、内容） |
 | `Esc` | 清空搜索 / 取消编辑 |
 | `F5` | 重新加载素材库 |
+| `Ctrl+V` | 粘贴导入：资源管理器复制的文件/文件夹与剪贴板图片 |
+| `Ctrl+Shift+D` | 查找重复图片 |
+| `Ctrl+0`..`Ctrl+5` | 对选中素材批量设评分（0 = 清除） |
+| `Ctrl+滚轮` | 缩放图标（在各视图档位间切换） |
+| `Ctrl+Q` | 退出程序（先落盘、停止后台线程） |
+| `Home` / `End` | 跳到列表首项 / 末项；`PageUp` / `PageDown` 翻页 |
+| 字母 / 数字 | 跳到下一个以该字符开头的素材（循环查找） |
 
 ### 8.9 视觉规范
 

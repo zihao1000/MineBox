@@ -21,7 +21,6 @@ DEFAULT_CONFIG: dict = {
     "theme": "system",
     "showPreview": True,
     "windowGeometry": [],
-    "splitterSizes": [],
     "viewMode": "grid",
     "lastFolder": None,
     "thumbSize": 160,

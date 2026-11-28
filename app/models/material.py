@@ -14,6 +14,35 @@ from datetime import datetime
 import app.config as appConfig
 
 
+def _safeInt(value, default: int = 0) -> int:
+    """
+    把任意输入安全转换为整数（索引被外部篡改时不至于让整库无法加载）。
+
+    :param value: 原始值
+    :param default: 转换失败时的默认值
+    :return: 整数
+    """
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safeOptionalInt(value) -> int | None:
+    """
+    把任意输入安全转换为可选整数。
+
+    :param value: 原始值
+    :return: 整数或 None
+    """
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def createMaterialId() -> str:
     """
     生成素材唯一编码。
@@ -211,28 +240,28 @@ class Material:
             categoryPath=[str(segment) for segment in categoryPath],
             tags=[str(tag) for tag in tags],
             favorite=bool(data.get("favorite", False)),
-            rating=max(0, min(5, int(data.get("rating") or 0))),
-            flag=str(data.get("flag") or ""),
+            rating=max(0, min(5, _safeInt(data.get("rating"), 0))),
+            flag=str(data.get("flag") or "") if str(data.get("flag") or "") in ("pick", "reject") else "",
             signature=str(data.get("signature") or ""),
             source=str(data.get("source") or ""),
             author=str(data.get("author") or ""),
             note=str(data.get("note") or ""),
-            sizeBytes=int(data.get("sizeBytes") or 0),
+            sizeBytes=max(0, _safeInt(data.get("sizeBytes"), 0)),
             createdAt=str(data.get("createdAt") or ""),
             updatedAt=str(data.get("updatedAt") or data.get("createdAt") or ""),
-            useCount=int(data.get("useCount") or 0),
+            useCount=max(0, _safeInt(data.get("useCount"), 0)),
             lastUsedAt=data.get("lastUsedAt"),
             file=data.get("file"),
             ext=data.get("ext"),
             sha256=data.get("sha256"),
-            width=data.get("width"),
-            height=data.get("height"),
-            durationMs=data.get("durationMs"),
+            width=_safeOptionalInt(data.get("width")),
+            height=_safeOptionalInt(data.get("height")),
+            durationMs=_safeOptionalInt(data.get("durationMs")),
             thumb=data.get("thumb"),
             thumbSource=str(data.get("thumbSource") or "auto"),
             content=data.get("content"),
             language=data.get("language"),
-            lineCount=data.get("lineCount"),
+            lineCount=_safeOptionalInt(data.get("lineCount")),
         )
 
     @classmethod

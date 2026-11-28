@@ -145,7 +145,7 @@ class MenuBuilder:
             toggleNavArea=self._action("显示导航区", checkable=True),
             toggleStatusBar=self._action("显示状态栏", checkable=True),
             layoutBrowse=self._action("浏览布局（全开）"),
-            layoutReview=self._action("审阅布局（隐藏导航）"),
+            layoutReview=self._action("阅览布局（隐藏导航）"),
             layoutCompact=self._action("紧凑布局（只留素材区）"),
             reviewMode=self._action("阅览模式(空格)"),
             themeActions=[],
