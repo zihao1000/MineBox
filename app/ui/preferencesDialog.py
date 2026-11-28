@@ -143,7 +143,8 @@ class PreferencesDialog(QDialog):
         buttons.button(QDialogButtonBox.Ok).setText("确定")
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
         buttons.button(QDialogButtonBox.Apply).setText("应用")
-        buttons.accepted.connect(self.accept)
+        # 「确定」必须先应用再关闭：只 accept 会让用户以为设置已生效
+        buttons.button(QDialogButtonBox.Ok).clicked.connect(self._onOk)
         buttons.rejected.connect(self.reject)
         buttons.button(QDialogButtonBox.Apply).clicked.connect(self._onApply)
 
@@ -269,6 +270,11 @@ class PreferencesDialog(QDialog):
     def _onApply(self) -> None:
         """点击「应用」时发出应用请求，不关闭对话框。"""
         self.applyRequested.emit()
+
+    def _onOk(self) -> None:
+        """点击「确定」：先应用设置，再关闭对话框。"""
+        self.applyRequested.emit()
+        self.accept()
 
     def getValues(self) -> dict:
         """

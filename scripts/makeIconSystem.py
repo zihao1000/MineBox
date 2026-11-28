@@ -28,19 +28,20 @@ OUT.mkdir(parents=True, exist_ok=True)
 SIZE = 1024
 FONT_SEMIBOLD = "C:/Windows/Fonts/seguisb.ttf"
 FONT_BOLD = "C:/Windows/Fonts/segoeuib.ttf"
+FONT_BOLD = "C:/Windows/Fonts/segoeuib.ttf"
 CORNER_RATIO = 0.2225
-LETTER_RATIO = 0.44
+LETTER_RATIO = 0.42
 
 # 深色模式：(代号, 产品名, 底板色, 字母色)
 # 底板刻意比"纯黑"亮一档（明度约 19%），否则图标在深色任务栏里像一块黑洞，
 # 彩虹包裹也完全看不出来（实测 #0A1A2F 时 16px 下彩虹不可见）。
 PRODUCTS_DARK = [
-    ("M", "素材管理器", "#12314F", "#6FD3FF"),
-    ("L", "素材库", "#241A45", "#C6B3F0"),
-    ("S", "工作室", "#123A32", "#5FE0C4"),
-    ("C", "云端", "#3A2210", "#FFC46B"),
-    ("A", "助手", "#3A1522", "#FF9CBF"),
-    ("R", "审阅", "#1E2732", "#C3CEDB"),
+    ("M", "素材管理器", "#12314F", "#EAF7FF"),
+    ("L", "素材库", "#241A45", "#F0E9FF"),
+    ("S", "工作室", "#123A32", "#E6FFF8"),
+    ("C", "云端", "#3A2210", "#FFF3E0"),
+    ("A", "助手", "#3A1522", "#FFEDF3"),
+    ("R", "审阅", "#1E2732", "#EAF0F6"),
 ]
 
 # 浅色模式：(代号, 产品名, 底板色, 字母色)
@@ -55,7 +56,7 @@ PRODUCTS_LIGHT = [
 ]
 
 # 彩虹包裹参数：深色模式要更亮一些才看得见；浅色模式要更淡，否则刺眼
-RAINBOW_DARK = {"saturation": 0.68, "value": 0.42, "inner": 0.40, "outer": 0.82}
+RAINBOW_DARK = {"saturation": 0.70, "value": 0.44, "inner": 0.42, "outer": 0.96}
 RAINBOW_LIGHT = {"saturation": 0.58, "value": 0.92, "inner": 0.42, "outer": 0.86}
 
 
@@ -101,17 +102,31 @@ def softPlate(
         array = (center[None, None, :] * (1 - t) + edge[None, None, :] * t).astype(np.uint8)
 
     plate = Image.fromarray(array, "RGB").convert("RGBA")
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        [0, 0, size - 1, size - 1], radius=int(size * CORNER_RATIO), fill=255
-    )
-    plate.putalpha(mask)
+    plate.putalpha(squircleMask(size))
     return plate
+
+
+def squircleMask(size: int, exponent: float = 4.2) -> Image.Image:
+    """
+    超椭圆（squircle）遮罩。
+
+    相比 `rounded_rectangle` 的等半径圆角，超椭圆在视觉上更"贵"——
+    它能避免圆角与直边的生硬接缝（Windows 11 / macOS 图标均采用类似形状）。
+
+    :param size: 边长
+    :param exponent: 超椭圆指数，4–5 之间最接近系统图标观感
+    :return: L 通道遮罩
+    """
+    coords = np.linspace(-1, 1, size)
+    xx, yy = np.meshgrid(coords, coords)
+    radius = (np.abs(xx) ** exponent + np.abs(yy) ** exponent) ** (1 / exponent)
+    alpha = np.clip((1.02 - radius) / 0.02, 0, 1) * 255
+    return Image.fromarray(alpha.astype(np.uint8), "L")
 
 
 def letterLayer(
     letter: str, color: tuple[int, int, int], size: int = SIZE,
-    fontPath: str = FONT_SEMIBOLD, ratio: float = LETTER_RATIO, glow: bool = False,
+    fontPath: str = FONT_BOLD, ratio: float = LETTER_RATIO, glow: bool = False,
 ) -> Image.Image:
     """
     绘制字母层（可选极淡发光，默认关闭以保持轻量）。
@@ -335,7 +350,10 @@ def rainbowPlate(
     angle = np.arctan2(dy, dx) / (2 * np.pi) - rotateDeg / 360.0
     rainbow = _hsvToRgbArray(angle % 1.0, saturation, value).astype(np.float32)
     distance = np.sqrt(dx ** 2 + dy ** 2)
-    t = np.clip((distance - SIZE * innerRatio) / (SIZE * (outerRatio - innerRatio)), 0, 1)[..., None]
+    t = np.clip((distance - SIZE * innerRatio) / (SIZE * (outerRatio - innerRatio)), 0, 1)
+    # smoothstep：线性混合在视觉上会出现一条生硬的"色带边界"，
+    # 平滑曲线让渐变过渡自然，这是"高级感"的关键细节之一
+    t = (t * t * (3 - 2 * t))[..., None]
     blended = center[None, None, :] * (1 - t) + rainbow * t
     plate = Image.fromarray(blended.astype(np.uint8), "RGB").convert("RGBA")
     mask = Image.new("L", (SIZE, SIZE), 0)

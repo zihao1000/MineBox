@@ -2820,14 +2820,30 @@ class MainWindow(QMainWindow):
 
     def _onPreferences(self) -> None:
         """打开首选项对话框。"""
-        dialog = PreferencesDialog(self._config, self._repository, self)
-        dialog.applied.connect(self._applyPreferences)
-        dialog.finished.connect(
-            lambda _code, d=dialog: self._finishPreferences(
-                d.needsRestart, d.wasApplied, d.originalTheme, d.getValues()
-            )
+        dialog = PreferencesDialog(
+            self._config,
+            self._repository.getFolders(),
+            self._repository.getStatistics(),
+            str(self._repository.getLibraryRoot()),
+            self,
         )
+        originalTheme = self._theme
+        state = {"applied": False}
+
+        def onApply() -> None:
+            """「确定」或「应用」都走这里，保证主题等设置真正生效。"""
+            state["applied"] = True
+            self._applyPreferences(dialog.getValues())
+
+        # 主题点击即预览（不落盘）；关闭时若未应用则回滚
+        dialog.themePreviewRequested.connect(
+            lambda theme: self._applyTheme(theme, persist=False)
+        )
+        dialog.changeLibraryRootRequested.connect(self._onChangeLibraryRoot)
+        dialog.applyRequested.connect(onApply)
         dialog.exec_()
+        if not state["applied"] and self._theme != originalTheme:
+            self._applyTheme(originalTheme)
         dialog.deleteLater()
 
     def _applyPreferences(self, values: dict) -> None:
