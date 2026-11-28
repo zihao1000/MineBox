@@ -56,8 +56,8 @@ PRODUCTS_LIGHT = [
 ]
 
 # 彩虹包裹参数：深色模式要更亮一些才看得见；浅色模式要更淡，否则刺眼
-RAINBOW_DARK = {"saturation": 0.72, "value": 0.46, "width": 0.135}
-RAINBOW_LIGHT = {"saturation": 0.58, "value": 0.92, "inner": 0.42, "outer": 0.86}
+RAINBOW_DARK = {"saturation": 0.72, "value": 0.42, "core": 0.050, "fade": 0.42, "mix": 0.08}
+RAINBOW_LIGHT = {"saturation": 0.40, "value": 0.98, "core": 0.045, "fade": 0.24, "mix": 0.015}
 
 
 def hexToRgb(text: str) -> tuple[int, int, int]:
@@ -352,17 +352,28 @@ def edgeDistanceField(size: int = SIZE, cornerRatio: float = CORNER_RATIO) -> np
 def rainbowPlate(
     plateHex: str,
     saturation: float = 0.72,
-    value: float = 0.46,
-    widthRatio: float = 0.135,
+    value: float = 0.42,
+    coreWidth: float = 0.05,
+    fadeEnd: float = 0.42,
+    centerMix: float = 0.08,
     rotateDeg: float = 0.0,
 ) -> Image.Image:
     """
-    生成"深色中心 + 外边缘彩虹环"底板。
+    生成"边缘饱和彩虹 → 向内渐隐 → 中心保留一丝色相"的底板。
+
+    为什么不用单段渐变：只在外圈一小段内做彩虹（上一版），中心与彩环之间会
+    露出一块"内嵌方块"的硬边界，看起来像贴边。三段参数让它向内蔓延：
+
+    - `coreWidth`：纯彩虹带宽度，保证边缘颜色饱满
+    - `fadeEnd`：彩虹衰减到 `centerMix` 的位置；越深越融合，但过深会失去沉稳
+    - `centerMix`：中心仍保留的彩虹比例（>0 让中心带一丝色相，避免死板的纯色块）
 
     :param plateHex: 中心底板色
     :param saturation: 彩虹饱和度
     :param value: 彩虹明度
-    :param widthRatio: 彩环宽度占边长比例
+    :param coreWidth: 纯彩虹带宽度（占边长比例）
+    :param fadeEnd: 彩虹完全衰减的位置（占边长比例）
+    :param centerMix: 中心保留的彩虹比例
     :param rotateDeg: 彩虹起始角度
     :return: RGBA 底板
     """
@@ -373,10 +384,12 @@ def rainbowPlate(
     rainbow = _hsvToRgbArray(angle % 1.0, saturation, value).astype(np.float32)
 
     distance = edgeDistanceField()
-    t = np.clip(1.0 - distance / (SIZE * widthRatio), 0, 1)
-    t = (t * t * (3 - 2 * t))[..., None]
-    blended = center[None, None, :] * (1 - t) + rainbow * t
+    span = max(1e-6, SIZE * (fadeEnd - coreWidth))
+    raw = np.clip(1.0 - (distance - SIZE * coreWidth) / span, 0, 1)
+    smooth = raw * raw * (3 - 2 * raw)
+    t = centerMix + (1.0 - centerMix) * smooth
 
+    blended = center[None, None, :] * (1 - t[..., None]) + rainbow * t[..., None]
     plate = Image.fromarray(blended.astype(np.uint8), "RGB").convert("RGBA")
     plate.putalpha(squircleMask(SIZE))
     return plate
@@ -406,7 +419,9 @@ def buildRainbowIcon(
         plateHex,
         saturation=params["saturation"],
         value=params["value"],
-        widthRatio=params.get("width", 0.135),
+        coreWidth=params.get("core", 0.05),
+        fadeEnd=params.get("fade", 0.42),
+        centerMix=params.get("mix", 0.08),
     )
     icon.alpha_composite(
         letterLayer(letterText, hexToRgb(letterHex), SIZE, ratio=letterRatio)
