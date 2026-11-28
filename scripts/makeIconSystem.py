@@ -168,10 +168,7 @@ def makeProductLine() -> None:
     labelFont = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 18)
     icons = []
     for code, product, plateHex, letterHex, wrapHex in PRODUCTS:
-        icon = export(
-            buildPlateIcon(code, plateHex, letterHex, wrapHex=wrapHex),
-            f"{code}_{product}",
-        )
+        icon = export(buildRainbowIcon(code, plateHex, letterHex), f"{code}_{product}")
         icons.append((code, product, icon))
 
     cell = 190
@@ -234,6 +231,91 @@ def main() -> int:
     makeProductLine()
     makeWeightComparison()
     return 0
+
+
+
+
+# ---------------------------------------------------- 彩虹包裹（产品线统一签名）
+
+RAINBOW_SATURATION = 0.62
+RAINBOW_VALUE = 0.30
+RAINBOW_INNER = 0.32
+RAINBOW_OUTER = 0.74
+
+
+def _hsvToRgbArray(hue: np.ndarray, saturation: float, value: float) -> np.ndarray:
+    """
+    向量化 HSV→RGB（hue 为 0–1）。
+
+    :param hue: 色相数组
+    :param saturation: 饱和度
+    :param value: 明度
+    :return: (..., 3) 的 uint8 数组
+    """
+    sector = np.floor(hue * 6.0) % 6
+    fraction = hue * 6.0 - np.floor(hue * 6.0)
+    p = value * (1 - saturation)
+    q = value * (1 - fraction * saturation)
+    t = value * (1 - (1 - fraction) * saturation)
+    conditions = [sector == 0, sector == 1, sector == 2, sector == 3, sector == 4, sector == 5]
+    choices = [(value, t, p), (q, value, p), (p, value, t), (p, q, value), (t, p, value), (value, p, q)]
+    rgb = np.zeros(hue.shape + (3,), dtype=np.float32)
+    for channel in range(3):
+        rgb[..., channel] = np.select(
+            conditions, [choice[channel] for choice in choices], default=value
+        )
+    return (rgb * 255).astype(np.uint8)
+
+
+def rainbowPlate(
+    plateHex: str,
+    saturation: float = RAINBOW_SATURATION,
+    value: float = RAINBOW_VALUE,
+    innerRatio: float = RAINBOW_INNER,
+    outerRatio: float = RAINBOW_OUTER,
+    rotateDeg: float = 0.0,
+) -> Image.Image:
+    """
+    生成"深色中心 + 暗彩虹边缘"底板（产品线的统一签名）。
+
+    :param plateHex: 中心底板色
+    :param saturation: 彩虹饱和度
+    :param value: 彩虹明度
+    :param innerRatio: 纯底板色半径占比
+    :param outerRatio: 彩虹完全生效的半径占比
+    :param rotateDeg: 彩虹起始角度
+    :return: RGBA 底板
+    """
+    center = np.array(hexToRgb(plateHex), dtype=np.float32)
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE]
+    dx = xx - SIZE / 2
+    dy = yy - SIZE / 2
+    angle = np.arctan2(dy, dx) / (2 * np.pi) - rotateDeg / 360.0
+    rainbow = _hsvToRgbArray(angle % 1.0, saturation, value).astype(np.float32)
+    distance = np.sqrt(dx ** 2 + dy ** 2)
+    t = np.clip((distance - SIZE * innerRatio) / (SIZE * (outerRatio - innerRatio)), 0, 1)[..., None]
+    blended = center[None, None, :] * (1 - t) + rainbow * t
+    plate = Image.fromarray(blended.astype(np.uint8), "RGB").convert("RGBA")
+    mask = Image.new("L", (SIZE, SIZE), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, SIZE - 1, SIZE - 1], radius=int(SIZE * CORNER_RATIO), fill=255
+    )
+    plate.putalpha(mask)
+    return plate
+
+
+def buildRainbowIcon(letterText: str, plateHex: str, letterHex: str) -> Image.Image:
+    """
+    合成彩虹包裹图标。
+
+    :param letterText: 字母
+    :param plateHex: 中心底板色
+    :param letterHex: 字母色
+    :return: RGBA 图标
+    """
+    icon = rainbowPlate(plateHex)
+    icon.alpha_composite(letterLayer(letterText, hexToRgb(letterHex), SIZE))
+    return icon
 
 
 if __name__ == "__main__":
