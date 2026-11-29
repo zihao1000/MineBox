@@ -120,7 +120,7 @@
 | 操作系统 | Windows |
 | 界面框架 | **PyQt5 5.15.11**（已安装 PyQt6 6.10.2，但本项目**不使用**） |
 | 启动方式 | `python main.py` |
-| 打包工具 | PyInstaller 6.19.0（备选 Nuitka 4.0.7） |
+| 打包工具 | Nuitka 4.0.7（当前发行构建；PyInstaller 6.19.0 仅作备选） |
 | 源码编码 | UTF-8，Python 3 默认，无需 `coding` 声明 |
 
 > ⚠️ PyQt5 与 PyQt6 已同时存在于该环境中。二者不可在同一进程内混用，全部导入语句必须统一为 `PyQt5.*`。
@@ -140,7 +140,8 @@
 | `pandas` / `numpy` | 2.2.2 / 2.0.0 | 不使用（本软件无表格统计需求） | 否 |
 | `requests` / `Flask` | — | 不使用（本项目无网络能力） | 否 |
 | `pygments` | 2.19.2 | 不使用（高亮由 QScintilla 承担） | 否 |
-| `pyinstaller` | 6.19.0 | 打包分发 | 必需（P2） |
+| `nuitka` | 4.0.7 | 当前打包分发方式 | 必需（P2） |
+| `pyinstaller` | 6.19.0 | 历史备选打包方式 | 否 |
 
 > 与桌面素材管理无关的库（panda3d、ursina、pygame、perlin-noise、Werkzeug、mkdocs 系等）视为**无关项**，不得为它们编写代码。
 > 完整 `pip list` 原始清单见 **附录 A**。
@@ -1254,15 +1255,19 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 
 ## 9. 打包
 
-1. 使用 PyInstaller 单文件模式（`--onefile --windowed`）。
-2. 必须显式收集以下 Qt 插件目录，否则打包后视频无画面或图片无法解码：
-   - `platforms/`（Windows 平台插件）
-   - `imageformats/`（含 `qjpeg`、`qwebp`、`qsvg`）
-   - `mediaservice/`（含 `wmfengine` 或 `dsengine`）
-   - `audio/`（Qt5 部分版本需要）
-3. 必须声明隐藏导入：`PyQt5.Qsci`、`PyQt5.QtMultimedia`、`PyQt5.QtMultimediaWidgets`。
-4. 应用图标 `assets\app.ico` 是唯一外部资源（控件图标均用 `QStyle` 内置，见 §8.9），需打入并通过 `sys._MEIPASS` 解析路径。
-5. 打包后须在**未安装 Python 与本项目依赖的机器**上验证：启动、导入图片、播放 mp4、复制图像四项均正常。
+当前发行构建使用 **Nuitka 4.0.7**，构建脚本为 `scripts/buildNuitka.py`；PyInstaller 6.19.0 仅作历史备选。
+
+1. 执行 `python scripts/buildNuitka.py --mode both`，产出：
+   - `dist/nuitka/standalone/main.dist/MineBox.exe`：多文件版，必须与同目录 DLL 与 `assets/` 一起分发；
+   - `dist/nuitka/onefile/MineBox.exe`：单文件版，可直接拷贝分发。
+2. 构建参数：
+   - `--enable-plugin=pyqt5` 自动收集 `platforms/`、`imageformats/`、`mediaservice/`、`styles/` 等 Qt 插件；
+   - `--include-data-dir=assets=assets` 打入 `app-dark.ico`、`app-light.ico`；
+   - `--windows-icon-from-ico` 设置 exe 图标，`--windows-console-mode=disable` 隐藏控制台。
+3. 资源路径由 `app/config.py::_resolveAssetDir()` 统一解析：PyInstaller 用 `sys._MEIPASS`，Nuitka 用内建 `__nuitka_binary_dir`，源码运行用项目 `assets/`。控件图标仍全部使用 `QStyle` 内置（见 §8.9）。
+4. Windows 中文路径的三个坑由脚本自动处理：禁用含中文路径的 ccache、把缓存与 TEMP 重定向到 `C:/NuitkaCache` 与 `C:/nkbuild/tmp`、用目录联接 `C:/nkbuild/minebox` 作为构建入口，并用 `os.path.realpath` 判等跳过产物复制（否则自我复制会把 exe 截断为 0 字节）。
+5. 打包后必须运行 `python scripts/verifyPackagedExe.py --exe <exe路径> --wait 15` 验证：进程持续运行、`app.log` 出现启动记录、`library.json` 已生成。
+6. 仍应在**未安装 Python 与本项目依赖的机器**上人工验证：启动、导入图片、播放 mp4、复制图像。Nuitka 会提示 PyQt5 支持非完全覆盖（线程与回调需复测），onefile 另提示 Windows Runtime DLL 需目标系统自带。
 
 ---
 

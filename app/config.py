@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import builtins
 import os
+import sys
 from pathlib import Path
 
 APP_NAME = "MineBox"
@@ -17,11 +19,28 @@ APP_VERSION = "1.0"          # V：标准版本号
 APP_VERSION_DATE = "26.0"    # D：时间版本号
 APP_VERSION_UPDATE = 1       # C：第几次更新
 APP_EDITION = "Basic"        # E：版本类型
-# 资源目录：开发环境取项目根 assets/，打包后取 PyInstaller 的临时解包目录
-if getattr(__import__("sys"), "frozen", False):
-    ASSET_DIR = Path(getattr(__import__("sys"), "_MEIPASS", Path(__file__).parent.parent)) / "assets"
-else:
-    ASSET_DIR = Path(__file__).resolve().parent.parent / "assets"
+def _resolveAssetDir() -> Path:
+    """
+    返回图标等随包资源的所在目录。
+
+    兼容三种运行形态：源码运行、PyInstaller、Nuitka standalone/onefile。
+    Nuitka 会在编译后的可执行文件中注入内建变量 `__nuitka_binary_dir`，
+    standalone 指向发行目录，onefile 指向临时解包目录。
+
+    :return: assets 目录路径
+    """
+    packedRoot = getattr(sys, "_MEIPASS", None)
+    if packedRoot:
+        return Path(packedRoot) / "assets"
+
+    nuitkaRoot = getattr(builtins, "__nuitka_binary_dir", None)
+    if nuitkaRoot:
+        return Path(nuitkaRoot) / "assets"
+
+    return Path(__file__).resolve().parent.parent / "assets"
+
+
+ASSET_DIR = _resolveAssetDir()
 APP_ICON_DARK = ASSET_DIR / "app-dark.ico"
 APP_ICON_LIGHT = ASSET_DIR / "app-light.ico"
 # 兼容旧名：默认指向深色版
