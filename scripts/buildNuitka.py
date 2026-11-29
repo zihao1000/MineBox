@@ -2,8 +2,10 @@
 使用 Nuitka 构建 MineBox 的 Windows 发行版。
 
 支持两种模式：
-- standalone：多文件目录，dist/nuitka/standalone/MineBox.exe
-- onefile：单文件，dist/nuitka/onefile/MineBox.exe
+- standalone：多文件目录，构建输出 dist/nuitka/standalone/main.dist/MineBox.exe
+- onefile：单文件，构建输出 dist/nuitka/onefile/MineBox.exe
+
+当前发行成品已移至 dist/OneDir/ 与 dist/OneFile/，不再从 dist/nuitka/ 分发。
 
 用法：
     python scripts/buildNuitka.py                 # 两种都构建

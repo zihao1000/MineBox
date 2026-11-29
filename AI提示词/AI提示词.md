@@ -197,7 +197,7 @@ Namespaces are one honking great idea -- let's do more of those!
 | 函数 / 方法 | 小驼峰，**动词开头** | `setImage()`、`getCode()`、`buildThumbnail()`、`refreshView()` |
 | 变量 / 参数 / 属性 | 小驼峰 | `thumbPath`、`isMissing`、`currentFolder` |
 | 私有成员 | 单下划线前缀 + 小驼峰 | `_refreshView()`、`_libraryStore` |
-| 常量 | 全大写 + 下划线分词（**下划线的唯一合法用途**） | `MAX_THUMB_EDGE`、`MAX_FILE_SIZE` |
+| 常量 | 全大写 + 下划线分词（**下划线的唯一合法用途**） | `THUMB_MAX_EDGE`、`MAX_FILE_SIZE` |
 | Qt 信号 | 小驼峰，动词过去式或 `xxxChanged` | `importFinished`、`selectionChanged` |
 | 布尔变量 / 方法 | `is` / `has` / `can` 前缀 | `isReadOnly`、`hasThumb()` |
 
@@ -249,7 +249,7 @@ class MainWindow(QMainWindow):
 **方法 / 函数**——文档字符串须包含：作用 + 关键行为说明 + `:param:` / `:return:` / `:raises:`，不得只写一行同义重复：
 
 ```python
-def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) -> Path | None:
+def buildThumbnail(source: Path, target: Path, maxEdge: int = THUMB_MAX_EDGE) -> Path | None:
     """
     为图片或视频生成缩略图，等比缩放至长边不超过 maxEdge。
 
@@ -296,17 +296,18 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 ### 4.1 目录结构
 
 ```
-素材管理器-AI/
+素材管理器1.0/
 ├─ main.py                        # 唯一入口，仅负责依赖装配与应用启动
 ├─ app/
 │  ├─ __init__.py
-│  ├─ config.py                   # 常量、库根目录、扩展名映射、schema_version
+│  ├─ config.py                   # 常量、库根目录、扩展名映射、SCHEMA_VERSION
 │  ├─ models/
 │  │  ├─ __init__.py
 │  │  ├─ material.py              # Material 数据类 + 字段校验
 │  │  └─ folderNode.py            # 分类树节点与路径工具
 │  ├─ storage/
 │  │  ├─ __init__.py
+│  │  ├─ configStore.py           # 界面配置 config.json 读写与损坏隔离
 │  │  ├─ libraryStore.py          # JSON 索引读写、原子写入、备份、损坏兜底
 │  │  ├─ fileVault.py             # 媒体文件平铺入库、删除、完整性检查
 │  │  ├─ libraryIo.py             # 整库导入导出（zip）
@@ -315,6 +316,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 │  │  ├─ __init__.py
 │  │  ├─ thumbnail.py             # 图片/视频缩略图生成
 │  │  ├─ probe.py                 # 图片/视频尺寸、视频时长、哈希
+│  │  ├─ perceptualHash.py        # 8×8 签名与 256×256 精算（重复图片查找）
 │  │  └─ codeHighlight.py         # 语言标识 → QScintilla lexer 映射
 │  ├─ core/
 │  │  ├─ __init__.py
@@ -336,10 +338,18 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 │     ├─ themeManager.py          # 主题：系统深浅探测、QPalette 构建、lexer 上色
 │     ├─ filterPanel.py           # 高级筛选面板（非模态）
 │     ├─ codeEditorDialog.py      # 代码素材新建/编辑对话框
+│     ├─ dialogs.py                # 批量编辑 / 文件夹选择 / 完整性 / 元信息对话框
+│     ├─ reviewWindow.py           # 阅览模式覆盖层与放大镜
+│     ├─ similarDialog.py          # 重复图片查找对话框
+│     ├─ hashWorker.py             # QThread 签名计算
+│     ├─ missingCheckWorker.py     # QThread 磁盘缺失检查
+│     ├─ saveWorker.py             # QThread 库文件写盘
+│     ├─ formats.py                # 大小 / 时长 / 时间格式化
 │     └─ styles.py                # 字体、间距、尺寸常量
-├─ data/                          # 仅开发期示例素材，运行时**不使用**
-├─ assets/                        # 图标等静态资源
-└─ docs/                          # 设计与说明文档
+├─ assets/                        # 图标等静态资源（app-dark.ico / app-light.ico）
+├─ scripts/                       # 图标生成 / Nuitka 构建 / 打包验证脚本
+├─ tests/                         # 13 套测试
+└─ AI提示词/                      # 本规格文档
 ```
 
 > `config.py`、`main.py`、`thumbnail.py`、`probe.py`、`repository.py`、`importer.py`、`styles.py` 等本身即为单个单词的文件名无需转换，保持原样。
@@ -416,7 +426,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | F-31 | 自动备份 | P1 | 每次写索引前备份，最多保留 10 份 |
 | F-32 | 一致性检查 | P1 | 启动时单向检查索引引用文件是否齐备，标记「丢失文件」并可从导航筛出；「检查库完整性」手动触发反向检测 |
 | F-33 | 配置持久化 | P1 | 窗口尺寸与位置、面板布局（`dockState`）、视图模式、上次视图、排序方式、音量、全部首选项在重启后保留；**无配置的首次启动**：窗口居中、面板全开、主题跟随系统（详见 §6.6 第 7 条） |
-| F-34 | 打包分发 | P2 | PyInstaller 单文件可执行，多媒体插件齐全，在未装 Python 的机器上可播放 |
+| F-34 | 打包分发 | P2 | Nuitka 单文件 / 多文件可执行，多媒体插件齐全，在未装 Python 的机器上可播放（见 §9） |
 | F-35 | 首选项对话框 | P1 | `Ctrl+,` 打开；含主题即时预览、缩略图尺寸、界面字号、默认导入分类、单文件上限、库位置与占用、备份份数、默认音量；「应用」不关闭对话框，「取消」回滚主题 |
 | F-36 | 导入文件夹（递归扁平化） | P1 | 选一个目录递归导入，全部文件扁平放入库根目录，磁盘目录层级仅映射为分类树；空目录建为空分类节点；结束后汇报导入/重复/跳过/新建节点数 |
 | F-37 | 素材库位置选择与迁移 | P0 | 首次启动选择库目录并记住；启动时库目录不可用则提示重选；菜单「更改素材库位置」可整体迁移 |
@@ -598,7 +608,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 **首次启动流程：**
 
 1. 读取配置文件；若 `libraryRoot` 缺失、为空或该目录已不可访问，弹出目录选择对话框。
-2. 对话框默认建议位置为 `用户文档\素材管理器库`；用户取消则使用该默认位置，不得因此无法启动。
+2. 对话框默认建议位置为 `用户文档\MineBox库`（`appConfig.getDefaultLibraryRoot()`）；用户取消则使用该默认位置，不得因此无法启动。
 3. 选定后的判定：
    - 目录为空 → 新建空库（初始化索引）。
    - 目录已含 `library.json` → 直接加载该库。
@@ -825,7 +835,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | 输出格式 | JPEG，质量 82，无元数据 |
 | 大图解码 | JPEG 必须先调 `Image.draft()` 降采样再处理，避免 8000px 级图片解码占满内存；`draft` 后尺寸仍不足目标时再按常规缩放补足 |
 | 内存上限 | 单张图像解码后不得长期驻留内存；缩略图生成完成后立即释放 `Image` 对象 |
-| 尺寸 | 等比缩放至长边 `MAX_THUMB_EDGE`（320px）；原图长边小于该值时不放大 |
+| 尺寸 | 等比缩放至长边 `THUMB_MAX_EDGE`（320px）；原图长边小于该值时不放大 |
 | 透明处理 | 带 alpha 通道的位图（PNG / WEBP）先铺白底再转 RGB |
 | SVG | **不得交给 Pillow**。用 `PyQt5.QtSvg.QSvgRenderer` 渲染为位图后再缩放到目标尺寸，背景同样铺白 |
 | 动画 GIF | 只取第一帧，不保留动画 |
@@ -1169,8 +1179,8 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | 代码缩略图 | **不得把代码正文渲染进缩略图**（字高不足 3px，一排素材全是认不出的色块）。统一用语言卡片：主题深色底 + 居中 `</>` + 语言名（大写，如 `PYTHON`）+ 右下角行数；无语言信息时只显示 `</>` |
 | 类型标识 | 图标类网格**不画角标**——缩略图本身即可辨识类型，叠徽标反而遮挡主体；类型用文字呈现：平铺 / 内容模式显示「类型 · 大小」行，表格「类型」列用符号 ▶（视频）、♪（音频）、`</>`（代码），图片显示「图片」 |
 | 文件夹图标 | 使用 `QStyle.SP_DirIcon`；展开态用 `SP_DirOpenIcon`；「未分类」使用 `SP_FileDialogDetailedView` 以作区分 |
-| 图标 | 控件图标一律用 `QStyle` 内置图标，不引入外部图标文件；仅**应用/窗口图标** `assets/app.ico` 为唯一外部资源 |
-| 应用图标 | 采用**KitBash 产品线通用标准 · 图标规范**（`../../产品线通用标准/01-图标规范.md`，产品仓库内 `assets/productline/ICON_SYSTEM.md` 仅为指向说明）：**超椭圆（指数 4.2）**底板 + **邻近色彩虹（三段过渡）**（**色相区间按各产品字母色自动推导**：`起点 = 字母色相 − 跨度/2`，深色跨度 100°、浅色 70°，使彩虹围绕产品色对称展开；深色 S=0.72/V=0.42，纯彩带 5%→渐隐 42%→中心保留 8%；浅色 S=0.40/V=0.98，4.5%→24%→1.5%；**两个必须遵守的实现约束**：① 环带位置用「到边缘的距离场（圆角矩形 SDF）」，用「到中心距离」会把彩虹稀释到 15%–53% 而几乎不可见；② 邻近色色相用**三角波往返**映射，单向循环会在 0° 处留下可见色相断层）+ 单个**产品色亮色粗体**字母（Segoe UI Bold，字号 42%，**不用近白**）；**无硬描边、无阴影、无发光**；每产品一个色相（底板明度 10–12%、字母 85–95%，对比度 ≥7:1）；字母是唯一变量，产品线扩展只改字母与色值。生成脚本 `scripts/makeIconSystem.py`。图标文件**分两套**：`assets/app-dark.ico`（深底亮字，深色模式）与 `assets/app-light.ico`（浅底深字，浅色模式），各含 16–256 七档；**主题切换时必须同步换图标**（`_applyAppIcon`，含任务栏按钮），否则深底图标在浅色标题栏上像黑洞，由 `main.py` 在创建 `QApplication` 后调用 `setWindowIcon` 加载（只设窗口图标时任务栏可能仍显示默认图标）。**Windows 原生标题栏必须跟随主题**：深色主题下用 `DwmSetWindowAttribute(hwnd, 20, 1)` 设置沉浸式深色标题栏，否则深色图标在浅色标题栏上像一块黑洞；在 `showEvent` 与主题切换时调用，非 Windows 或调用失败时静默跳过 |
+| 图标 | 控件图标一律用 `QStyle` 内置图标，不引入外部图标文件；仅**应用/窗口图标** `assets/app-dark.ico` 与 `assets/app-light.ico` 为外部资源 |
+| 应用图标 | 采用**KitBash 产品线通用标准 · 图标规范**（`../../产品线通用标准/01-图标规范.md`；产品线标识见同目录 `02-产品线标识.md`）：**超椭圆（指数 4.2）**底板 + **邻近色彩虹（三段过渡）**（**色相区间按各产品字母色自动推导**：`起点 = 字母色相 − 跨度/2`，深色跨度 100°、浅色 70°，使彩虹围绕产品色对称展开；深色 S=0.72/V=0.42，纯彩带 5%→渐隐 42%→中心保留 8%；浅色 S=0.40/V=0.98，4.5%→24%→1.5%；**两个必须遵守的实现约束**：① 环带位置用「到边缘的距离场（圆角矩形 SDF）」，用「到中心距离」会把彩虹稀释到 15%–53% 而几乎不可见；② 邻近色色相用**三角波往返**映射，单向循环会在 0° 处留下可见色相断层）+ 单个**产品色亮色粗体**字母（Segoe UI Bold，字号 42%，**不用近白**）；**无硬描边、无阴影、无发光**；每产品一个色相（底板明度 10–12%、字母 85–95%，对比度 ≥7:1）；字母是唯一变量，产品线扩展只改字母与色值。生成脚本 `scripts/makeIconSystem.py`。图标文件**分两套**：`assets/app-dark.ico`（深底亮字，深色模式）与 `assets/app-light.ico`（浅底深字，浅色模式），各含 16–256 七档；**主题切换时必须同步换图标**（`_applyAppIcon`，含任务栏按钮），否则深底图标在浅色标题栏上像黑洞，由 `main.py` 在创建 `QApplication` 后调用 `setWindowIcon` 加载（只设窗口图标时任务栏可能仍显示默认图标）。**Windows 原生标题栏必须跟随主题**：深色主题下用 `DwmSetWindowAttribute(hwnd, 20, 1)` 设置沉浸式深色标题栏，否则深色图标在浅色标题栏上像一块黑洞；在 `showEvent` 与主题切换时调用，非 Windows 或调用失败时静默跳过 |
 | 间距 | 区块间距 8px，控件内边距 4px；统一取自 `ui/styles.py` 常量 |
 | 颜色 | **禁止在控件代码中写死色值**，一律从 `ui/themeManager.py` 的当前主题取色 |
 | 时间显示 | 今天 `HH:mm`，本年内 `MM-DD`，跨年 `YYYY-MM-DD` |
@@ -1232,7 +1242,7 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 | 边框 / 分隔线 | `#d8d8d8` | `#3c3c3c` |
 | 选中背景 / 选中文字 | `#0078d4` / `#ffffff` | `#0a84ff` / `#ffffff` |
 | 悬停背景 | `#eaeaea` | `#2d2d30` |
-| 缩略图容器底 | `#2b2b2b` | `#1a1a1a` |
+| 缩略图容器底 | `#e8e8e8` | `#1a1a1a` |
 | 缺失 / 警告文字 | `#b3261e` | `#f2b8b5` |
 
 **代码区配色（`QsciScintilla`）：**
@@ -1257,9 +1267,9 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 
 当前发行构建使用 **Nuitka 4.0.7**，构建脚本为 `scripts/buildNuitka.py`；PyInstaller 6.19.0 仅作历史备选。
 
-1. 执行 `python scripts/buildNuitka.py --mode both`，产出：
-   - `dist/nuitka/standalone/main.dist/MineBox.exe`：多文件版，必须与同目录 DLL 与 `assets/` 一起分发；
-   - `dist/nuitka/onefile/MineBox.exe`：单文件版，可直接拷贝分发。
+1. 执行 `python scripts/buildNuitka.py --mode both`，脚本输出到 `dist/nuitka/`；当前发行成品已移至：
+   - `dist/OneDir/MineBox.exe`：多文件版，必须与同目录 DLL 与 `assets/` 一起分发；
+   - `dist/OneFile/MineBox.exe`：单文件版，可直接拷贝分发。
 2. 构建参数：
    - `--enable-plugin=pyqt5` 自动收集 `platforms/`、`imageformats/`、`mediaservice/`、`styles/` 等 Qt 插件；
    - `--include-data-dir=assets=assets` 打入 `app-dark.ico`、`app-light.ico`；
@@ -1293,15 +1303,15 @@ def buildThumbnail(source: Path, target: Path, maxEdge: int = MAX_THUMB_EDGE) ->
 16. **菜单栏导航区不得用 `setCornerWidget` 塞多个控件**：多个控件（含自定义控件）放进角落区域后窗口一显示就触发 Qt 内部崩溃（退出码 127、无任何输出，与虚函数异常同一表现）。必须用 `setMenuWidget` 把菜单栏与导航区装进同一个水平容器。
 17. **不得重写 `QLineEdit.sizeHint` 来固定宽度**：重写后的输入框与布局 stretch 组合时同样触发退出码 127 的内部崩溃。在 `QHBoxLayout` 中 `setFixedWidth` 会被完全尊重。
 18. **网格缩略图必须等比绘制**：`QIcon.paint(rect)` 会把位图非等比拉伸到目标区域，4:3 缩略图会被压扁。用 `icon.actualSize()` 求等比尺寸后 `drawPixmap` 居中。
-21. **同一快捷键不得绑定到两个 QAction**：Qt 会报 ambiguous shortcut 并**两个都不触发**——用户看到的现象是「按了没反应」。阅览模式的空格与播放的空格冲突就是此例，播放改为 Ctrl+Space 后恢复。
+19. **同一快捷键不得绑定到两个 QAction**：Qt 会报 ambiguous shortcut 并**两个都不触发**——用户看到的现象是「按了没反应」。阅览模式的空格与播放的空格冲突就是此例，播放改为 Ctrl+Space 后恢复。
 20. **延迟任务必须绑定到会被销毁的对象上**：`QTimer.singleShot(ms, self.method)` 在窗口关闭后仍会触发，访问已释放的 C++ 对象会直接 abort（退出码 127）。延迟动作一律用 `QTimer(self)` 成员（parent 随对象销毁），不要用静态 `singleShot` 绑窗口方法。
-19. **跨模块调用必须过契约测试**：主窗口对 `previewPanel` / `materialModel` / `navTree` / `repository` 的方法调用，若目标方法不存在，只会在用户点到对应菜单时才 AttributeError——而槽内异常会直接 abort 进程（无提示、无 traceback）。新增或重命名协作模块方法后必须跑 `tests/api_contract_test.py`（AST 静态核对全部 `self._xxx.method` 调用）；该测试已抓到过 `PreviewPanel.stopPlayback` 缺失导致的崩溃级 bug。
+21. **跨模块调用必须过契约测试**：主窗口对 `previewPanel` / `materialModel` / `navTree` / `repository` 的方法调用，若目标方法不存在，只会在用户点到对应菜单时才 AttributeError——而槽内异常会直接 abort 进程（无提示、无 traceback）。新增或重命名协作模块方法后必须跑 `tests/api_contract_test.py`（AST 静态核对全部 `self._xxx.method` 调用）；该测试已抓到过 `PreviewPanel.stopPlayback` 缺失导致的崩溃级 bug。
 
 ---
 
 ## 测试与覆盖率（2026-11-28）
 
-**11 套测试**，总覆盖率 **73%**（7642 语句 / 2086 未覆盖）。详见 `tests/README.md`。
+`tests/` 下共 **13 个测试文件**（`tests/README.md` 按合并口径记为 11 套，未收录 `ui_run_test.py`）。覆盖率基线见 `tests/README.md`：2026-11-28 记录 **73%**（7642 语句 / 2086 未覆盖）；仓库当前 `.coverage` 快照实测 **72%**（7650 语句 / 2113 未覆盖）。
 
 | 套件 | 重点 |
 | --- | --- |
